@@ -74,6 +74,21 @@
                     </div>
                 </form>
 
+                {% if demo_accounts and config.get('PASSWORDLESS_DEMO_LOGIN') %}
+                <div class="sc-login-divider"><span>QUICK LOGIN — NO PASSWORD</span></div>
+                <div class="d-grid gap-2 mb-3" id="quick-login-roles">
+                    {% for account in demo_accounts %}
+                    <form method="POST" action="{{ url_for('auth.quick_login') }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="email" value="{{ account.email }}">
+                        <button type="submit" class="btn sc-btn-outline w-100 text-start">
+                            <i class="bi bi-person-badge me-2"></i>{{ account.role }}
+                        </button>
+                    </form>
+                    {% endfor %}
+                </div>
+                {% endif %}
+
                 <a href="{{ url_for('auth.register') }}" class="btn sc-btn-outline w-100">Create customer account</a>
 
                 <div class="sc-login-divider"><span>OR TRACK A PARCEL</span></div>

@@ -153,3 +153,146 @@ def test_viva_login_submission_requires_valid_password(client, app):
     assert resp_valid.status_code == 200
     assert "Welcome back" in resp_valid.get_data(as_text=True)
     assert "/auth/logout" in resp_valid.get_data(as_text=True)
+    client.post("/auth/logout", follow_redirects=True)
+
+
+def test_quick_login_renders_buttons_when_enabled(client, app):
+    """Verify quick login buttons render when both VIVA_LOGIN_PICKER_ENABLED and PASSWORDLESS_DEMO_LOGIN are true."""
+    client.post("/auth/logout", follow_redirects=True)
+    app.config["VIVA_LOGIN_PICKER_ENABLED"] = True
+    app.config["PASSWORDLESS_DEMO_LOGIN"] = True
+    app.config["VIVA_LOGIN_ACCOUNTS_JSON"] = ""
+
+    resp = client.get("/auth/login")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+
+    assert "QUICK LOGIN — NO PASSWORD" in html
+    assert 'id="quick-login-roles"' in html
+    assert '/auth/quick-login' in html
+
+
+def test_quick_login_buttons_hidden_when_flag_disabled(client, app):
+    """Verify quick login buttons do not render when PASSWORDLESS_DEMO_LOGIN is false."""
+    client.post("/auth/logout", follow_redirects=True)
+    app.config["VIVA_LOGIN_PICKER_ENABLED"] = True
+    app.config["PASSWORDLESS_DEMO_LOGIN"] = False
+    app.config["VIVA_LOGIN_ACCOUNTS_JSON"] = ""
+
+    resp = client.get("/auth/login")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+
+    assert "QUICK LOGIN — NO PASSWORD" not in html
+    assert 'id="quick-login-roles"' not in html
+
+
+def test_quick_login_success_for_demo_account(client, app):
+    """Verify /auth/quick-login logs in an allowed demo role account with no password."""
+    client.post("/auth/logout", follow_redirects=True)
+    app.config["VIVA_LOGIN_PICKER_ENABLED"] = True
+    app.config["PASSWORDLESS_DEMO_LOGIN"] = True
+    app.config["VIVA_LOGIN_ACCOUNTS_JSON"] = ""
+
+    # Find an active demo email from get_viva_demo_accounts
+    from app.blueprints.auth.routes import get_viva_demo_accounts
+    with app.app_context():
+        accounts = get_viva_demo_accounts()
+        assert len(accounts) > 0
+        target_email = accounts[0]["email"]
+
+    # Post without password
+    resp = client.post(
+        "/auth/quick-login",
+        data={"email": target_email},
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "Signed in as" in html
+    assert "/auth/logout" in html
+
+    # Clean up session
+    client.post("/auth/logout", follow_redirects=True)
+
+
+def test_quick_login_disabled_rejects_attempt(client, app):
+    """Verify /auth/quick-login redirects to login when PASSWORDLESS_DEMO_LOGIN is false."""
+    client.post("/auth/logout", follow_redirects=True)
+    app.config["VIVA_LOGIN_PICKER_ENABLED"] = True
+    app.config["PASSWORDLESS_DEMO_LOGIN"] = False
+    app.config["VIVA_LOGIN_ACCOUNTS_JSON"] = ""
+
+    resp = client.post(
+        "/auth/quick-login",
+        data={"email": "admin@smartcourier.pk"},
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "Quick login is disabled" in html
+    assert "/auth/logout" not in html
+
+
+def test_quick_login_rejects_non_demo_email(client, app):
+    """Verify /auth/quick-login rejects non-demo accounts even if they exist in the database."""
+    client.post("/auth/logout", follow_redirects=True)
+    app.config["VIVA_LOGIN_PICKER_ENABLED"] = True
+    app.config["PASSWORDLESS_DEMO_LOGIN"] = True
+    app.config["VIVA_LOGIN_ACCOUNTS_JSON"] = ""
+
+    # Create an arbitrary non-demo user
+    with app.app_context():
+        arb_user = User.query.filter_by(email="arbitrary.outsider@example.com").first()
+        if not arb_user:
+            arb_user = User(
+                email="arbitrary.outsider@example.com",
+                full_name="Arbitrary Outsider",
+                phone="+923999999999",
+                status="ACTIVE",
+            )
+            arb_user.set_password("SecretPass@123")
+            db.session.add(arb_user)
+            db.session.commit()
+
+    resp = client.post(
+        "/auth/quick-login",
+        data={"email": "arbitrary.outsider@example.com"},
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "That demo account is not available" in html
+    assert "/auth/logout" not in html
+
+
+def test_quick_login_rejects_deactivated_account(client, app):
+    """Verify /auth/quick-login rejects deactivated accounts."""
+    client.post("/auth/logout", follow_redirects=True)
+    app.config["VIVA_LOGIN_PICKER_ENABLED"] = True
+    app.config["PASSWORDLESS_DEMO_LOGIN"] = True
+    app.config["VIVA_LOGIN_ACCOUNTS_JSON"] = ""
+
+    with app.app_context():
+        deact = User.query.filter_by(email="deact.quick@example.com").first()
+        if not deact:
+            deact = User(
+                email="deact.quick@example.com",
+                full_name="Deactivated Quick",
+                phone="+923888888888",
+                status="DEACTIVE",
+            )
+            deact.set_password("Pass@123")
+            db.session.add(deact)
+            db.session.commit()
+
+    resp = client.post(
+        "/auth/quick-login",
+        data={"email": "deact.quick@example.com"},
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "That demo account is not available" in html
+    assert "/auth/logout" not in html
+

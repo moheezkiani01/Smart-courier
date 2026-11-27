@@ -174,6 +174,46 @@ def get_viva_demo_accounts():
 
     return verified
 
+def _start_login_session(user, remember=False):
+    """Log the user in and record the login session audit row (shared by all login paths)."""
+    login_user(user, remember=remember)
+    user.last_login_at = datetime.utcnow()
+
+    raw_token = f"{user.id}:{datetime.utcnow().isoformat()}:{os.urandom(16).hex()}"
+    session_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    session_entry = LoginSession(
+        user_id=user.id,
+        session_hash=session_hash,
+        started_at=datetime.utcnow(),
+        expires_at=datetime.utcnow() + timedelta(days=7 if remember else 1),
+        ip_hint=request.remote_addr,
+        created_by=user.id,
+    )
+    db.session.add(session_entry)
+    db.session.commit()
+
+@auth_bp.route("/quick-login", methods=["POST"])
+def quick_login():
+    """TEMPORARY password-free login for the demo role accounts (CSRF-protected POST)."""
+    if current_user.is_authenticated:
+        return redirect(url_for("main.index"))
+
+    if not current_app.config.get("PASSWORDLESS_DEMO_LOGIN", False):
+        flash("Quick login is disabled. Please sign in with your password.", "warning")
+        return redirect(url_for("auth.login"))
+
+    email = (request.form.get("email") or "").strip().lower()
+    allowed = {account["email"] for account in get_viva_demo_accounts()}
+    user = User.query.filter_by(email=email, is_deleted=False).first() if email in allowed else None
+
+    if not user or user.status == "DEACTIVE":
+        flash("That demo account is not available.", "danger")
+        return redirect(url_for("auth.login"))
+
+    _start_login_session(user)
+    flash(f"Signed in as {user.full_name}.", "success")
+    return redirect(url_for("main.index"))
+
 @auth_bp.route("/login", methods=["GET", "POST"])
 def login():
     if current_user.is_authenticated:
@@ -203,22 +243,7 @@ def login():
                 flash("Your account has been deactivated. Please contact support.", "danger")
                 return render_template("auth/login.html", form=form, demo_accounts=demo_accounts)
 
-            login_user(user, remember=form.remember_me.data)
-            user.last_login_at = datetime.utcnow()
-
-            # Record login session security audit
-            raw_token = f"{user.id}:{datetime.utcnow().isoformat()}:{os.urandom(16).hex()}"
-            session_hash = hashlib.sha256(raw_token.encode()).hexdigest()
-            session_entry = LoginSession(
-                user_id=user.id,
-                session_hash=session_hash,
-                started_at=datetime.utcnow(),
-                expires_at=datetime.utcnow() + timedelta(days=7 if form.remember_me.data else 1),
-                ip_hint=request.remote_addr,
-                created_by=user.id,
-            )
-            db.session.add(session_entry)
-            db.session.commit()
+            _start_login_session(user, remember=form.remember_me.data)
 
             flash(f"Welcome back, {user.full_name}!", "success")
             next_page = request.args.get("next")

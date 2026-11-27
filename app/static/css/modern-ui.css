@@ -20,13 +20,10 @@ body {
     overflow-y: visible;
     overflow-x: hidden;
 }
-.sidebar, main {
+main {
     height: auto !important;
     max-height: none !important;
     overflow-y: visible !important;
-}
-.sidebar .position-sticky {
-    position: static !important;
 }
 
 /* Shared buttons */
@@ -251,7 +248,6 @@ body {
 /* Sidebar styling & single natural document scroll */
 .sidebar {
     background: linear-gradient(180deg, #082b62, #0a3e89) !important;
-    overflow: visible !important;
 }
 .sidebar .nav-link {
     color: #cedcf3 !important;
