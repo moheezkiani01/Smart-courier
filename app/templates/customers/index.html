@@ -11,7 +11,9 @@
             <input type="text" name="q" class="form-control" placeholder="Search customer, phone..." value="{{ q }}">
             <button type="submit" class="btn btn-outline-primary"><i class="bi bi-search"></i></button>
         </form>
+        {% if caps.can_manage_customers %}
         <a href="{{ url_for('customers.new_customer') }}" class="btn btn-primary text-nowrap"><i class="bi bi-person-plus me-1"></i>New Customer</a>
+        {% endif %}
     </div>
 </div>
 
@@ -44,11 +46,15 @@
                         <td class="text-end">
                             <div class="d-inline-flex gap-1">
                                 <a href="{{ url_for('customers.show', customer_id=c.id) }}" class="btn btn-sm btn-outline-primary"><i class="bi bi-eye"></i></a>
+                                {% if caps.can_manage_customers %}
                                 <a href="{{ url_for('customers.edit_customer', customer_id=c.id) }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-pencil"></i></a>
+                                {% endif %}
+                                {% if caps.can_deactivate_customers %}
                                 <form action="{{ url_for('customers.deactivate', customer_id=c.id) }}" method="POST" onsubmit="return confirm('Deactivate this customer?');" class="d-inline">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
                                 </form>
+                                {% endif %}
                             </div>
                         </td>
                     </tr>

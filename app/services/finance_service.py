@@ -138,6 +138,30 @@ class FinanceService:
         return collection
 
     @staticmethod
+    def handover_cod(collection_id: int, actor_user_id: int) -> CodCollection:
+        """Driver submits collected COD cash to Finance (COLLECTED -> HANDED_OVER)."""
+        collection = CodCollection.query.filter_by(id=collection_id, is_deleted=False).with_for_update().first()
+        if not collection:
+            raise ValueError("COD collection not found.")
+        if collection.collection_status != "COLLECTED":
+            raise ValueError("This cash has already been submitted to Finance.")
+
+        collection.collection_status = "HANDED_OVER"
+        collection.updated_at = datetime.utcnow()
+        collection.updated_by = actor_user_id
+
+        log_audit(
+            action="COD_HANDED_OVER",
+            entity_type="CodCollection",
+            entity_id=collection.id,
+            after={"amount_paisa": collection.amount_paisa, "driver_id": collection.collected_by_driver_id},
+            user_id=actor_user_id,
+        )
+
+        db.session.commit()
+        return collection
+
+    @staticmethod
     def remit_cod(cod_collection_id: int = None, amount_paisa: int = 0, reference_code: str = None, employee_id: int = None, actor_user_id: int = None, collection_id: int = None) -> CodRemittance:
         target_id = cod_collection_id or collection_id
         if not target_id:

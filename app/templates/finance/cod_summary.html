@@ -9,6 +9,15 @@
     <a href="{{ url_for('finance.invoices') }}" class="btn btn-outline-secondary"><i class="bi bi-receipt me-1"></i>Back to Invoices</a>
 </div>
 
+<div class="row g-3 mb-4">
+    <div class="col-md-4"><div class="card card-stat p-3"><div class="small text-muted">With drivers (not yet submitted)</div>
+        <div class="h5 mb-0 text-warning">{{ paisa_to_pkr(collections|selectattr('collection_status', 'equalto', 'COLLECTED')|sum(attribute='amount_paisa')) }}</div></div></div>
+    <div class="col-md-4"><div class="card card-stat p-3"><div class="small text-muted">Received from drivers (to remit)</div>
+        <div class="h5 mb-0 text-info">{{ paisa_to_pkr(collections|selectattr('collection_status', 'equalto', 'HANDED_OVER')|sum(attribute='amount_paisa')) }}</div></div></div>
+    <div class="col-md-4"><div class="card card-stat p-3"><div class="small text-muted">Remitted to merchants</div>
+        <div class="h5 mb-0 text-success">{{ paisa_to_pkr(collections|selectattr('collection_status', 'equalto', 'REMITTED')|sum(attribute='amount_paisa')) }}</div></div></div>
+</div>
+
 <div class="card shadow-sm border-0">
     <div class="card-body p-0">
         <div class="table-responsive">
@@ -35,7 +44,8 @@
                         <td class="text-primary">{{ paisa_to_pkr(c.total_remitted_paisa) }}</td>
                         <td class="text-danger fw-semibold">{{ paisa_to_pkr(c.pending_remittance_paisa) }}</td>
                         <td>
-                            <span class="badge bg-{{ 'success' if c.collection_status == 'REMITTED' else 'warning text-dark' }}">{{ c.collection_status }}</span>
+                            <span class="badge bg-{{ 'success' if c.collection_status == 'REMITTED' else ('info text-dark' if c.collection_status == 'HANDED_OVER' else 'warning text-dark') }}">{{ c.collection_status.replace('_', ' ') }}</span>
+                            {% if c.collection_status == 'HANDED_OVER' %}<div class="small text-muted">Cash received from driver</div>{% endif %}
                         </td>
                         <td class="text-end">
                             {% if c.pending_remittance_paisa > 0 %}

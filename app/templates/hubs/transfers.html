@@ -70,10 +70,14 @@
                                 </td>
                                 <td class="text-end">
                                     {% if t.transfer_status != 'RECEIVED' %}
+                                        {% if caps.can_transfer_hubs %}
                                         <form action="{{ url_for('hubs.receive_transfer', transfer_id=t.id) }}" method="POST" class="d-inline">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn btn-sm btn-outline-success"><i class="bi bi-check-lg me-1"></i>Receive</button>
                                         </form>
+                                        {% else %}
+                                        <span class="small text-muted">In transit</span>
+                                        {% endif %}
                                     {% else %}
                                         <span class="small text-muted">{{ format_datetime(t.received_at) }}</span>
                                     {% endif %}

@@ -130,7 +130,7 @@
                         <td><small>{{ tb.origin }} &rarr; {{ tb.destination }}</small></td>
                         <td class="fw-semibold">{{ paisa_to_pkr(tb.total_charge_paisa) }}</td>
                         <td>
-                            {% if tb.invoice_number and tb.invoice_id %}
+                            {% if tb.invoice_number and tb.invoice_id and caps.can_view_invoices %}
                             <a href="{{ url_for('finance.invoice_detail', invoice_id=tb.invoice_id) }}" class="badge {% if tb.invoice_status == 'PAID' %}bg-success{% else %}bg-secondary{% endif %} text-decoration-none" title="View Invoice">
                                 {{ tb.invoice_status }}
                             </a>

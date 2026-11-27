@@ -66,3 +66,78 @@ def test_cod_collection_and_remittance(app):
             assert remittance.id is not None
             assert collection.collection_status == "REMITTED"
             assert collection.pending_remittance_paisa == 0
+
+
+def test_handover_cod_lifecycle(app):
+    """Verify handover_cod transitions COLLECTED -> HANDED_OVER and rejects invalid states."""
+    from app.extensions import db
+
+    with app.app_context():
+        # Use existing collection and set to COLLECTED
+        coll = CodCollection.query.filter_by(is_deleted=False).first()
+        assert coll is not None
+        coll.collection_status = "COLLECTED"
+        db.session.commit()
+        coll_id = coll.id
+
+        # Handover to Finance
+        updated = FinanceService.handover_cod(collection_id=coll_id, actor_user_id=1)
+        assert updated.collection_status == "HANDED_OVER"
+
+        # Attempting second handover raises ValueError
+        with pytest.raises(ValueError, match="already been submitted"):
+            FinanceService.handover_cod(collection_id=coll_id, actor_user_id=1)
+
+        # Attempting nonexistent handover raises ValueError
+        with pytest.raises(ValueError, match="not found"):
+            FinanceService.handover_cod(collection_id=999999, actor_user_id=1)
+
+
+def test_ui_gates_hide_403_actions_for_restricted_roles(client, app):
+    """Verify restricted roles do not see UI buttons that would return 403."""
+    def login(email, pwd="AdminPass@1234"):
+        client.post("/auth/logout", follow_redirects=True)
+        r = client.post("/auth/login", data={"email": email, "password": pwd}, follow_redirects=True)
+        assert r.status_code == 200
+
+    # 1. Support Agent on /customers/
+    login("support@smartcourier.pk")
+    resp = client.get("/customers/")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "New Customer" not in html
+    assert "customers/edit" not in html
+    assert "bi-pencil" not in html
+    assert "customers.deactivate" not in html
+    assert "Deactivate this customer" not in html
+
+    # 2. Branch Manager on /admin/hubs and /admin/zones
+    login("lahore.manager@smartcourier.pk")
+    resp_hubs = client.get("/admin/hubs")
+    assert resp_hubs.status_code == 200
+    assert "deactivate_hub" not in resp_hubs.get_data(as_text=True)
+
+    resp_zones = client.get("/admin/zones")
+    assert resp_zones.status_code == 200
+    assert "Add Service Zone" not in resp_zones.get_data(as_text=True)
+
+    # 3. Dispatcher on /hubs/transfers
+    login("dispatcher.lahore@smartcourier.pk")
+    resp_trans = client.get("/hubs/transfers")
+    assert resp_trans.status_code == 200
+    html_trans = resp_trans.get_data(as_text=True)
+    assert "receive_transfer" not in html_trans
+    assert 'class="btn btn-sm btn-outline-success"><i class="bi bi-check-lg me-1"></i>Receive' not in html_trans
+
+    # 4. Hub Operator on /shipments/ and /
+    login("hub.lahore@smartcourier.pk")
+    resp_ship = client.get("/shipments/")
+    assert resp_ship.status_code == 200
+    assert "Book New Shipment" not in resp_ship.get_data(as_text=True)
+
+    resp_dash = client.get("/")
+    assert resp_dash.status_code == 200
+    assert "finance/invoices/" not in resp_dash.get_data(as_text=True)
+
+    client.post("/auth/logout", follow_redirects=True)
+

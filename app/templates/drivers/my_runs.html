@@ -11,6 +11,49 @@
     {% endif %}
 </div>
 
+{% set cod_list = cod_collections|default([]) %}
+{% if cod_list %}
+{% set cash_with_driver = cod_list|selectattr('collection_status', 'equalto', 'COLLECTED')|sum(attribute='amount_paisa') %}
+<div class="card shadow-sm border-0 mb-4">
+    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+        <h5 class="card-title mb-0 h6 fw-bold text-success"><i class="bi bi-cash-stack me-2"></i>Cash in Hand (COD)</h5>
+        <span class="badge bg-warning text-dark p-2">Not yet submitted: {{ paisa_to_pkr(cash_with_driver) }}</span>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr><th>Tracking #</th><th>Collected</th><th>Amount</th><th>Status</th><th class="text-end">Action</th></tr>
+                </thead>
+                <tbody>
+                    {% for c in cod_list %}
+                    <tr>
+                        <td class="fw-bold">{{ c.shipment.tracking_number }}</td>
+                        <td class="small text-muted">{{ format_datetime(c.collected_at) }}</td>
+                        <td class="fw-bold text-success">{{ paisa_to_pkr(c.amount_paisa) }}</td>
+                        <td><span class="badge bg-{{ 'success' if c.collection_status == 'REMITTED' else ('info text-dark' if c.collection_status == 'HANDED_OVER' else 'warning text-dark') }}">{{ c.collection_status.replace('_', ' ') }}</span></td>
+                        <td class="text-end">
+                            {% if c.collection_status == 'COLLECTED' %}
+                            <form action="{{ url_for('drivers.submit_cod') }}" method="POST" class="d-inline" onsubmit="return confirm('Hand this cash over to Finance?');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="collection_id" value="{{ c.id }}">
+                                <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-send me-1"></i>Submit to Finance</button>
+                            </form>
+                            {% elif c.collection_status == 'HANDED_OVER' %}
+                            <span class="small text-muted">Submitted &mdash; with Finance</span>
+                            {% else %}
+                            <span class="small text-muted">Settled</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 {% for r in routes %}
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
@@ -73,6 +116,15 @@
                                                     <input type="hidden" name="driver_id" value="{{ r.driver.id }}">
                                                     <input type="hidden" name="route_stop_id" value="{{ stop.id }}">
                                                     <input type="hidden" name="outcome" value="SUCCESS">
+                                                    {% if stop.shipment.cod_due_paisa > 0 and not stop.shipment.cod_collection %}
+                                                    <div class="alert alert-warning py-2 small mb-2">
+                                                        <i class="bi bi-cash-coin me-1"></i><strong>Collect {{ paisa_to_pkr(stop.shipment.cod_due_paisa) }} cash</strong> from the recipient before marking success.
+                                                    </div>
+                                                    <div class="form-check mb-2">
+                                                        <input class="form-check-input" type="checkbox" name="cod_collected" id="codCollected{{ stop.id }}" required>
+                                                        <label class="form-check-label small" for="codCollected{{ stop.id }}">I have received {{ paisa_to_pkr(stop.shipment.cod_due_paisa) }} in cash</label>
+                                                    </div>
+                                                    {% endif %}
                                                     <button type="submit" class="btn btn-success w-100 mb-2"><i class="bi bi-check2-circle me-1"></i>Mark Attempt SUCCESS</button>
                                                 </form>
 

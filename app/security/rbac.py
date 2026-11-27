@@ -89,7 +89,8 @@ def get_user_capabilities(user):
         "can_view_tickets": True,
         "can_manage_tickets": is_super or is_supp or is_bm,
         "can_assign_pickup": is_super or is_bm or is_disp,
-        "can_change_status": is_super or is_bm or is_ba or is_hub or is_disp,
+        "can_change_status": is_super or is_bm or is_hub or is_disp,
+        "can_deactivate_customers": is_super or is_bm,
     }
 
     # Role indicators

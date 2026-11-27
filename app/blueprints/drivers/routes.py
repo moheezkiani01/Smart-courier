@@ -8,6 +8,9 @@ from app.models.dispatch import Driver, Route, RouteStop, DeliveryAttempt
 from app.models.shipments import Shipment
 from app.forms.dispatch_forms import DeliveryAttemptForm, DeliveryProofForm
 from app.services.dispatch_service import DispatchService
+from app.models.finance import CodCollection
+from app.services.finance_service import FinanceService
+from app.utils.helpers import paisa_to_pkr
 
 @drivers_bp.route("/my-runs", methods=["GET"])
 @login_required
@@ -28,7 +31,17 @@ def my_runs():
     routes = Route.query.filter_by(driver_id=driver.id, is_deleted=False).order_by(Route.route_date.desc()).all()
     attempt_form = DeliveryAttemptForm()
     proof_form = DeliveryProofForm()
-    return render_template("drivers/my_runs.html", routes=routes, driver=driver, attempt_form=attempt_form, proof_form=proof_form)
+    cod_collections = CodCollection.query.filter_by(
+        collected_by_driver_id=driver.id, is_deleted=False
+    ).order_by(CodCollection.collected_at.desc()).all()
+    return render_template(
+        "drivers/my_runs.html",
+        routes=routes,
+        driver=driver,
+        attempt_form=attempt_form,
+        proof_form=proof_form,
+        cod_collections=cod_collections,
+    )
 
 @drivers_bp.route("/attempts", methods=["POST"])
 @login_required
@@ -75,6 +88,21 @@ def record_attempt():
     outcome = request.form.get("outcome")
     failure_reason = request.form.get("failure_reason", "").strip() or None
 
+    # COD parcel: the driver must confirm the cash was received before a successful delivery is logged.
+    cod_to_collect = 0
+    if outcome == "SUCCESS":
+        shipment = db.session.get(Shipment, shipment_id)
+        already_collected = CodCollection.query.filter_by(shipment_id=shipment_id, is_deleted=False).first()
+        if shipment and shipment.cod_due_paisa > 0 and not already_collected:
+            if request.form.get("cod_collected") != "on":
+                flash(
+                    f"Collect {paisa_to_pkr(shipment.cod_due_paisa)} cash from the recipient and tick the "
+                    "confirmation box before marking this delivery successful.",
+                    "danger",
+                )
+                return redirect(url_for("drivers.my_runs"))
+            cod_to_collect = shipment.cod_due_paisa
+
     try:
         attempt = DispatchService.record_attempt(
             shipment_id=shipment_id,
@@ -85,6 +113,14 @@ def record_attempt():
             failure_reason=failure_reason,
         )
         flash(f"Delivery attempt '{outcome}' recorded.", "success")
+        if cod_to_collect:
+            FinanceService.collect_cod(
+                shipment_id=shipment_id,
+                driver_id=driver_id,
+                amount_paisa=cod_to_collect,
+                actor_user_id=current_user.id,
+            )
+            flash(f"COD cash {paisa_to_pkr(cod_to_collect)} recorded. Submit it to Finance from 'Cash in Hand'.", "info")
     except Exception as e:
         db.session.rollback()
         flash(f"Error recording attempt: {str(e)}", "danger")
@@ -132,5 +168,37 @@ def record_proof():
     except Exception as e:
         db.session.rollback()
         flash(f"Error recording delivery proof: {str(e)}", "danger")
+
+    return redirect(url_for("drivers.my_runs"))
+
+@drivers_bp.route("/cod/submit", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "DRIVER")
+def submit_cod():
+    """Driver hands the collected COD cash over to Finance."""
+    try:
+        collection_id = int(request.form.get("collection_id", 0))
+    except (ValueError, TypeError):
+        flash("Invalid COD collection.", "danger")
+        return redirect(url_for("drivers.my_runs"))
+
+    collection = db.session.get(CodCollection, collection_id)
+    if not collection or collection.is_deleted:
+        flash("COD collection not found.", "danger")
+        return redirect(url_for("drivers.my_runs"))
+
+    # A driver may only submit cash that they collected themselves
+    if current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
+        actual_driver = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee) else None
+        if not actual_driver or actual_driver.id != collection.collected_by_driver_id:
+            flash("Unauthorized: You may only submit cash that you collected.", "danger")
+            abort(403)
+
+    try:
+        FinanceService.handover_cod(collection_id=collection_id, actor_user_id=current_user.id)
+        flash(f"{paisa_to_pkr(collection.amount_paisa)} submitted to Finance.", "success")
+    except ValueError as e:
+        db.session.rollback()
+        flash(str(e), "danger")
 
     return redirect(url_for("drivers.my_runs"))
