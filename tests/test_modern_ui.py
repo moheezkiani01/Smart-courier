@@ -24,7 +24,11 @@ def test_modern_login_page_renders_split_layout(client):
     assert "modern-ui.css" in html
     assert "login-pro.css" in html
     assert "quick-login" not in html
-    assert "Quick Test Account" not in html
+    assert "QUICK LOGIN — NO PASSWORD" not in html
+
+    css_res = client.get("/static/css/login-pro.css")
+    assert css_res.status_code == 200
+    assert b"@keyframes" not in css_res.data
 
     ql_res = client.post("/auth/quick-login", data={"email": "admin@smartcourier.pk"})
     assert ql_res.status_code == 404

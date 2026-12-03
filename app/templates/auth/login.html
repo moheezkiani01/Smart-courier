@@ -7,44 +7,38 @@
 
 {% block content %}
 <div class="lx-page">
-  <!-- HERO -->
+  <!-- HERO (static, single-page) -->
   <section class="lx-hero">
-    <div class="lx-orb lx-orb-1"></div><div class="lx-orb lx-orb-2"></div>
-    <div class="lx-brand"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
+    <div>
+      <div class="lx-brand"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
+      <p class="lx-eyebrow">PAKISTAN-WIDE PARCEL LOGISTICS</p>
+      <h1 class="lx-title">Book. Track.<br><em>Delivered</em> across Pakistan.</h1>
+      <p class="lx-sub">From Karachi to Islamabad — book parcels, follow every hub scan, and manage Cash on Delivery with full audit transparency.</p>
+    </div>
 
-    <p class="lx-eyebrow">PAKISTAN-WIDE PARCEL DELIVERY</p>
-    <h1 class="lx-title">Book. Track.<br><em>Delivered</em> across Pakistan.</h1>
-    <p class="lx-sub">From Karachi to Khyber — book parcels, follow every scan and
-       collect Cash on Delivery with full transparency.</p>
-
-    <!-- Animated route map -->
-    <div class="lx-map" aria-hidden="true">
-      <svg viewBox="0 0 520 220" class="lx-map-svg">
-        <path id="lxRoute" d="M60 170 C 150 170, 170 90, 270 100 S 400 40, 460 45"
-              fill="none" stroke="rgba(255,255,255,.35)" stroke-width="3" stroke-dasharray="8 8"/>
-        <circle cx="60"  cy="170" r="9" class="lx-dot"/>
-        <circle cx="270" cy="100" r="9" class="lx-dot"/>
-        <circle cx="460" cy="45"  r="9" class="lx-dot"/>
-        <text x="60"  y="198" class="lx-city" text-anchor="middle">Karachi</text>
-        <text x="270" y="128" class="lx-city" text-anchor="middle">Lahore</text>
-        <text x="460" y="30"  class="lx-city" text-anchor="middle">Islamabad</text>
-      </svg>
-      <div class="lx-truck"><i class="bi bi-truck"></i></div>
-      <div class="lx-float-card lx-fc-1"><i class="bi bi-check-circle-fill"></i>
-        <div><strong>Delivered</strong><small>Gulberg, Lahore</small></div></div>
-      <div class="lx-float-card lx-fc-2"><i class="bi bi-cash-coin"></i>
-        <div><strong>COD collected</strong><small>PKR 3,500</small></div></div>
+    <div class="lx-corridor" aria-hidden="true">
+      <div class="lx-corridor-head">
+        <span><i class="bi bi-diagram-3"></i> Active Hub Network</span>
+        <span class="lx-badge-live">24/7 Operations</span>
+      </div>
+      <div class="lx-corridor-route">
+        <div class="lx-stop"><span class="lx-dot"></span><strong>Karachi</strong><small>Origin Hub</small></div>
+        <div class="lx-line"></div>
+        <div class="lx-stop"><span class="lx-dot"></span><strong>Lahore</strong><small>Central Hub</small></div>
+        <div class="lx-line"></div>
+        <div class="lx-stop"><span class="lx-dot"></span><strong>Islamabad</strong><small>North Hub</small></div>
+      </div>
     </div>
 
     <div class="lx-features">
-      <div><i class="bi bi-lightning-charge-fill"></i><b>Same-day &amp; Overnight</b><span>Fast city-to-city service</span></div>
-      <div><i class="bi bi-cash-stack"></i><b>Cash on Delivery</b><span>Tracked &amp; remitted</span></div>
-      <div><i class="bi bi-geo-alt-fill"></i><b>Live Tracking</b><span>Every hub scan</span></div>
-      <div><i class="bi bi-shield-check"></i><b>Secure</b><span>Role-based access</span></div>
+      <div><i class="bi bi-lightning-charge-fill"></i><b>Same-day &amp; Overnight</b><span>Express city-to-city lanes</span></div>
+      <div><i class="bi bi-cash-stack"></i><b>Cash on Delivery</b><span>Collected &amp; remitted</span></div>
+      <div><i class="bi bi-geo-alt-fill"></i><b>Live Tracking</b><span>Every hub &amp; route scan</span></div>
+      <div><i class="bi bi-shield-check"></i><b>Role-Based Access</b><span>9 isolated operational roles</span></div>
     </div>
   </section>
 
-  <!-- SIGN-IN CARD -->
+  <!-- SIGN-IN PANEL -->
   <section class="lx-panel">
     <div class="lx-card">
       <div class="lx-card-logo"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
@@ -53,6 +47,22 @@
 
       <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}" novalidate>
         {{ form.hidden_tag() }}
+
+        {% if demo_accounts %}
+        <div class="lx-picker-box">
+          <label for="demo-account-picker" class="lx-picker-label">
+            <span>Quick Test Account</span>
+            <span class="badge bg-warning text-dark">Viva only</span>
+          </label>
+          <select id="demo-account-picker" class="form-select form-select-sm lx-select" aria-describedby="demo-account-help">
+            <option value="">Select a demo role...</option>
+            {% for account in demo_accounts %}
+            <option value="{{ account.email }}">{{ account.role }}{% if account.label %} — {{ account.label }}{% endif %}</option>
+            {% endfor %}
+          </select>
+          <div id="demo-account-help" class="lx-picker-help">Fills the email only. Your password is still required.</div>
+        </div>
+        {% endif %}
 
         <label class="lx-label" for="{{ form.email.id }}">Email address</label>
         <div class="lx-input"><i class="bi bi-envelope"></i>
@@ -80,7 +90,6 @@
         <input type="text" name="tracking_number" placeholder="Enter tracking number" required aria-label="Tracking number">
         <button type="submit" aria-label="Track"><i class="bi bi-arrow-right"></i></button>
       </form>
-      <p class="lx-foot">Simple, secure parcel management for everyone.</p>
     </div>
   </section>
 </div>
@@ -88,9 +97,28 @@
 <script>
   document.getElementById('lxToggle')?.addEventListener('click', function () {
     const i = document.getElementById('{{ form.password.id }}');
+    if (!i) return;
     const show = i.type === 'password';
     i.type = show ? 'text' : 'password';
     this.querySelector('i').className = show ? 'bi bi-eye-slash' : 'bi bi-eye';
   });
 </script>
+{% if demo_accounts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const picker = document.getElementById('demo-account-picker');
+    const emailInput = document.getElementById('{{ form.email.id }}');
+    const passInput = document.getElementById('{{ form.password.id }}');
+    if (picker && emailInput && passInput) {
+      picker.addEventListener('change', function () {
+        if (this.value) {
+          emailInput.value = this.value;
+        }
+        passInput.value = '';
+        passInput.focus();
+      });
+    }
+  });
+</script>
+{% endif %}
 {% endblock %}

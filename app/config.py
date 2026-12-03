@@ -27,6 +27,12 @@ class Config:
     REMEMBER_COOKIE_HTTPONLY = True
     REMEMBER_COOKIE_SAMESITE = "Lax"
 
+    # Viva Demonstration Settings (Disabled by default)
+    VIVA_LOGIN_PICKER_ENABLED = os.environ.get("VIVA_LOGIN_PICKER_ENABLED", "false").lower() in ("true", "1", "yes")
+    VIVA_TESTING_ENABLED = os.environ.get("VIVA_TESTING_ENABLED", "").lower() in ("true", "1", "yes") or VIVA_LOGIN_PICKER_ENABLED
+    VIVA_DEMO_PASSWORD = os.environ.get("VIVA_DEMO_PASSWORD", "123")
+    VIVA_LOGIN_ACCOUNTS_JSON = os.environ.get("VIVA_LOGIN_ACCOUNTS_JSON", "")
+
 
 class DevelopmentConfig(Config):
     DEBUG = True
