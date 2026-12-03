@@ -1,123 +1,96 @@
 {% extends "base.html" %}
 {% block title %}Sign In{% endblock %}
-
 {% block extra_css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/modern-ui.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/login-pro.css') }}">
 {% endblock %}
 
 {% block content %}
-<div class="sc-login-wrap">
-    <div class="sc-login-layout">
-        <!-- Left: the visual side of the login page -->
-        <section class="sc-login-hero">
-            <div class="sc-brand"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
-            <p class="sc-eyebrow mt-3">DELIVERY MADE SIMPLE</p>
-            <h1>Smarter delivery.<br>Happier customers.</h1>
-            <p class="sc-hero-desc">Book parcels, follow every delivery and manage your shipments — all in one place.</p>
+<div class="lx-page">
+  <!-- HERO -->
+  <section class="lx-hero">
+    <div class="lx-orb lx-orb-1"></div><div class="lx-orb lx-orb-2"></div>
+    <div class="lx-brand"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
 
-            <div class="sc-delivery-art" aria-hidden="true">
-                <div class="sc-route-pin sc-pin-one"><i class="bi bi-geo-alt-fill"></i></div>
-                <div class="sc-route-line"></div>
-                <div class="sc-route-pin sc-pin-two"><i class="bi bi-geo-alt-fill"></i></div>
-                <div class="sc-delivery-truck"><i class="bi bi-truck"></i></div>
-                <div class="sc-parcel-card"><i class="bi bi-box-seam"></i><div><strong>Parcel on the way</strong><small>Stay updated at every step</small></div><i class="bi bi-check-circle-fill text-success"></i></div>
-            </div>
+    <p class="lx-eyebrow">PAKISTAN-WIDE PARCEL DELIVERY</p>
+    <h1 class="lx-title">Book. Track.<br><em>Delivered</em> across Pakistan.</h1>
+    <p class="lx-sub">From Karachi to Khyber — book parcels, follow every scan and
+       collect Cash on Delivery with full transparency.</p>
 
-            <div class="sc-hero-features">
-                <span><i class="bi bi-lightning-charge-fill"></i> Fast booking</span>
-                <span><i class="bi bi-shield-check"></i> Secure service</span>
-                <span><i class="bi bi-pin-map-fill"></i> Easy tracking</span>
-            </div>
-        </section>
-
-        <!-- Right: the actual Flask-WTF sign-in form -->
-        <section class="sc-login-form-area">
-            <div class="sc-login-card">
-                <div class="sc-login-logo"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
-                <h2>Welcome back <span aria-hidden="true">👋</span></h2>
-                <p class="sc-muted mb-4">Sign in to your account to manage parcels and deliveries.</p>
-
-                <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}">
-                    {{ form.hidden_tag() }}
-
-                    {% if demo_accounts %}
-                    <div class="mb-3">
-                        <label for="demo-account-picker" class="form-label fw-semibold d-flex justify-content-between align-items-center">
-                            <span>Quick Test Account</span>
-                            <span class="badge bg-warning text-dark">Viva only</span>
-                        </label>
-                        <select id="demo-account-picker" class="form-select sc-form-input" aria-describedby="demo-account-help">
-                            <option value="">Select a demo role...</option>
-                            {% for account in demo_accounts %}
-                            <option value="{{ account.email }}">{{ account.role }}{% if account.label %} — {{ account.label }}{% endif %}</option>
-                            {% endfor %}
-                        </select>
-                        <div id="demo-account-help" class="form-text">Fills the email only. Your password is still required.</div>
-                    </div>
-                    {% endif %}
-
-                    <label class="form-label fw-semibold" for="{{ form.email.id }}">Email address</label>
-                    {{ form.email(class="form-control sc-form-input mb-1", placeholder="Enter your email", autocomplete="username") }}
-                    {% for error in form.email.errors %}<div class="text-danger small mb-2">{{ error }}</div>{% endfor %}
-
-                    <label class="form-label fw-semibold mt-3" for="{{ form.password.id }}">Password</label>
-                    {{ form.password(class="form-control sc-form-input mb-1", placeholder="Enter your password", autocomplete="current-password") }}
-                    {% for error in form.password.errors %}<div class="text-danger small mb-2">{{ error }}</div>{% endfor %}
-
-                    <div class="form-check my-3">
-                        {{ form.remember_me(class="form-check-input") }}
-                        {{ form.remember_me.label(class="form-check-label sc-muted") }}
-                    </div>
-
-                    <div class="d-grid mb-3">
-                        {{ form.submit(class="btn sc-btn-primary btn-lg") }}
-                    </div>
-                </form>
-
-                {% if demo_accounts and config.get('PASSWORDLESS_DEMO_LOGIN') %}
-                <div class="sc-login-divider"><span>QUICK LOGIN — NO PASSWORD</span></div>
-                <div class="d-grid gap-2 mb-3" id="quick-login-roles">
-                    {% for account in demo_accounts %}
-                    <form method="POST" action="{{ url_for('auth.quick_login') }}">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <input type="hidden" name="email" value="{{ account.email }}">
-                        <button type="submit" class="btn sc-btn-outline w-100 text-start">
-                            <i class="bi bi-person-badge me-2"></i>{{ account.role }}
-                        </button>
-                    </form>
-                    {% endfor %}
-                </div>
-                {% endif %}
-
-                <a href="{{ url_for('auth.register') }}" class="btn sc-btn-outline w-100">Create customer account</a>
-
-                <div class="sc-login-divider"><span>OR TRACK A PARCEL</span></div>
-                <form method="GET" action="{{ url_for('tracking.search') }}" class="input-group">
-                    <input type="text" name="tracking_number" class="form-control sc-form-input" placeholder="Enter tracking number" aria-label="Tracking number" required>
-                    <button class="btn sc-btn-track" type="submit" aria-label="Track parcel"><i class="bi bi-arrow-right"></i></button>
-                </form>
-                <p class="text-center sc-muted small mt-4 mb-0">Simple, secure parcel management for everyone.</p>
-            </div>
-        </section>
+    <!-- Animated route map -->
+    <div class="lx-map" aria-hidden="true">
+      <svg viewBox="0 0 520 220" class="lx-map-svg">
+        <path id="lxRoute" d="M60 170 C 150 170, 170 90, 270 100 S 400 40, 460 45"
+              fill="none" stroke="rgba(255,255,255,.35)" stroke-width="3" stroke-dasharray="8 8"/>
+        <circle cx="60"  cy="170" r="9" class="lx-dot"/>
+        <circle cx="270" cy="100" r="9" class="lx-dot"/>
+        <circle cx="460" cy="45"  r="9" class="lx-dot"/>
+        <text x="60"  y="198" class="lx-city" text-anchor="middle">Karachi</text>
+        <text x="270" y="128" class="lx-city" text-anchor="middle">Lahore</text>
+        <text x="460" y="30"  class="lx-city" text-anchor="middle">Islamabad</text>
+      </svg>
+      <div class="lx-truck"><i class="bi bi-truck"></i></div>
+      <div class="lx-float-card lx-fc-1"><i class="bi bi-check-circle-fill"></i>
+        <div><strong>Delivered</strong><small>Gulberg, Lahore</small></div></div>
+      <div class="lx-float-card lx-fc-2"><i class="bi bi-cash-coin"></i>
+        <div><strong>COD collected</strong><small>PKR 3,500</small></div></div>
     </div>
+
+    <div class="lx-features">
+      <div><i class="bi bi-lightning-charge-fill"></i><b>Same-day &amp; Overnight</b><span>Fast city-to-city service</span></div>
+      <div><i class="bi bi-cash-stack"></i><b>Cash on Delivery</b><span>Tracked &amp; remitted</span></div>
+      <div><i class="bi bi-geo-alt-fill"></i><b>Live Tracking</b><span>Every hub scan</span></div>
+      <div><i class="bi bi-shield-check"></i><b>Secure</b><span>Role-based access</span></div>
+    </div>
+  </section>
+
+  <!-- SIGN-IN CARD -->
+  <section class="lx-panel">
+    <div class="lx-card">
+      <div class="lx-card-logo"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
+      <h2>Welcome back</h2>
+      <p class="lx-muted">Sign in to manage your parcels and deliveries.</p>
+
+      <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}" novalidate>
+        {{ form.hidden_tag() }}
+
+        <label class="lx-label" for="{{ form.email.id }}">Email address</label>
+        <div class="lx-input"><i class="bi bi-envelope"></i>
+          {{ form.email(placeholder="name@company.pk", autocomplete="username") }}</div>
+        {% for e in form.email.errors %}<div class="lx-err">{{ e }}</div>{% endfor %}
+
+        <label class="lx-label" for="{{ form.password.id }}">Password</label>
+        <div class="lx-input"><i class="bi bi-lock"></i>
+          {{ form.password(placeholder="Enter your password", autocomplete="current-password") }}
+          <button type="button" id="lxToggle" class="lx-eye" aria-label="Show password"><i class="bi bi-eye"></i></button></div>
+        {% for e in form.password.errors %}<div class="lx-err">{{ e }}</div>{% endfor %}
+
+        <div class="lx-row">
+          <label class="lx-check">{{ form.remember_me() }} <span>Remember me</span></label>
+        </div>
+
+        <button type="submit" class="lx-btn-primary">Sign in <i class="bi bi-arrow-right"></i></button>
+      </form>
+
+      <a href="{{ url_for('auth.register') }}" class="lx-btn-ghost">Create customer account</a>
+
+      <div class="lx-divider"><span>or track a parcel</span></div>
+      <form method="GET" action="{{ url_for('tracking.search') }}" class="lx-track">
+        <i class="bi bi-search"></i>
+        <input type="text" name="tracking_number" placeholder="Enter tracking number" required aria-label="Tracking number">
+        <button type="submit" aria-label="Track"><i class="bi bi-arrow-right"></i></button>
+      </form>
+      <p class="lx-foot">Simple, secure parcel management for everyone.</p>
+    </div>
+  </section>
 </div>
 
-{% if demo_accounts %}
 <script>
-  document.addEventListener('DOMContentLoaded', function () {
-    const picker = document.getElementById('demo-account-picker');
-    const emailInput = document.getElementById('{{ form.email.id }}');
-    const passInput = document.getElementById('{{ form.password.id }}');
-    if (picker && emailInput && passInput) {
-      picker.addEventListener('change', function () {
-        if (this.value) {
-          emailInput.value = this.value;
-        }
-        passInput.value = '';
-        passInput.focus();
-      });
-    }
+  document.getElementById('lxToggle')?.addEventListener('click', function () {
+    const i = document.getElementById('{{ form.password.id }}');
+    const show = i.type === 'password';
+    i.type = show ? 'text' : 'password';
+    this.querySelector('i').className = show ? 'bi bi-eye-slash' : 'bi bi-eye';
   });
 </script>
-{% endif %}
 {% endblock %}

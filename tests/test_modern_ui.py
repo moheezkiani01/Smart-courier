@@ -8,19 +8,26 @@ def login_as(client, email, password="AdminPass@1234"):
     return res
 
 def test_modern_login_page_renders_split_layout(client):
-    """Verify modern login page renders with split hero and form layout."""
+    """Verify modern login page renders with split hero, redesigned card, and no quick-login."""
     client.post("/auth/logout", follow_redirects=True)
     res = client.get("/auth/login")
     assert res.status_code == 200
     html = res.data.decode("utf-8")
-    assert "sc-login-wrap" in html
-    assert "sc-login-layout" in html
-    assert "sc-login-hero" in html
-    assert "Smarter delivery" in html
+    assert "lx-page" in html
+    assert "lx-hero" in html
+    assert "lx-panel" in html
+    assert "lx-card" in html
+    assert "Book. Track." in html
     assert "Welcome back" in html
     assert "name=\"email\"" in html or "id=\"email\"" in html
     assert "name=\"password\"" in html or "id=\"password\"" in html
     assert "modern-ui.css" in html
+    assert "login-pro.css" in html
+    assert "quick-login" not in html
+    assert "Quick Test Account" not in html
+
+    ql_res = client.post("/auth/quick-login", data={"email": "admin@smartcourier.pk"})
+    assert ql_res.status_code == 404
 
 def test_customer_dashboard_renders_modern_charts(client):
     """Verify customer dashboard renders weekly bar chart, donut status chart, and quick actions."""
