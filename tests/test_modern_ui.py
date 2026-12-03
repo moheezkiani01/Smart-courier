@@ -62,4 +62,31 @@ def test_admin_dashboard_renders_operational_charts(client):
     assert "sc-week-chart" in html
     assert "sc-donut" in html
     assert "Paid Invoice Revenue" in html
+    assert "Recent System Audit Log" in html
+    assert "Sorting Hubs" in html
     client.post("/auth/logout", follow_redirects=True)
+
+
+def test_all_nine_roles_render_role_tailored_dashboard(client):
+    """Verify every role from Customer to Super Admin renders its scoped dashboard cleanly."""
+    role_expectations = [
+        ("admin@smartcourier.pk", "Super Administrator", "Recent System Audit Log"),
+        ("lahore.manager@smartcourier.pk", "Branch Manager", "Pending Pickup Queue"),
+        ("booking.lahore@smartcourier.pk", "Booking Desk Agent", "Customer Accounts"),
+        ("hub.lahore@smartcourier.pk", "Hub Operator", "Active Inter-Hub Transfers"),
+        ("dispatcher.lahore@smartcourier.pk", "Fleet Dispatcher", "Active Dispatch Routes"),
+        ("driver1@smartcourier.pk", "Delivery Driver", "My Delivery Routes"),
+        ("finance@smartcourier.pk", "Finance Officer", "Receivables &amp; Invoices"),
+        ("support@smartcourier.pk", "Support Agent", "Support Ticket Queue"),
+        ("customer@smartcourier.pk", "Customer Portal", "My Invoices"),
+    ]
+    for email, expected_pill, expected_panel in role_expectations:
+        login_as(client, email)
+        res = client.get("/")
+        assert res.status_code == 200, f"Dashboard failed for {email}"
+        html = res.data.decode("utf-8")
+        assert expected_pill in html, f"Missing role pill '{expected_pill}' for {email}"
+        assert expected_panel in html, f"Missing role panel '{expected_panel}' for {email}"
+        if email != "admin@smartcourier.pk":
+            assert "Recent System Audit Log" not in html
+        client.post("/auth/logout", follow_redirects=True)

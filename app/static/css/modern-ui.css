@@ -193,7 +193,12 @@ main {
 /* Dashboard: clean cards, real data, and CSS-only charts */
 .sc-dashboard { max-width: 1480px; margin: 0 auto; color: var(--smart-text); }
 .sc-dashboard-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 20px; }
-.sc-dashboard-heading h1 { font-size: clamp(1.5rem,2.5vw,2rem); font-weight: 800; letter-spacing: -.03em; margin: 4px 0; }
+.sc-dashboard-heading h1 { font-size: clamp(1.5rem,2.5vw,2rem); font-weight: 800; letter-spacing: -.03em; margin: 4px 0; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.sc-role-pill { font-size: .74rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; background: #e8f0fe; color: #1259d9; padding: 4px 10px; border-radius: 999px; }
+.sc-infra-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
+.sc-infra-item { background: #f8fafd; border: 1px solid var(--smart-border); border-radius: 10px; padding: 10px 12px; }
+.sc-infra-item span { display: block; font-size: .72rem; color: var(--smart-muted); font-weight: 600; }
+.sc-infra-item strong { display: block; font-size: 1.25rem; color: var(--smart-text); margin-top: 2px; }
 .sc-dashboard-heading p { margin: 0; font-size: .88rem; }
 .sc-heading-icon { color: var(--smart-orange); font-size: 1.35rem; }
 .sc-stat-card { border-radius: 16px; padding: 18px; height: 100%; min-height: 130px; border: 1px solid var(--smart-border); box-shadow: 0 4px 16px rgba(28,55,92,.04); background: #fff; }
