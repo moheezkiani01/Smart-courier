@@ -132,3 +132,16 @@ class CustomerFeedback(AuditMixin, db.Model):
 
     def __repr__(self):
         return f"<CustomerFeedback shipment={self.shipment_id} rating={self.rating}>"
+
+
+class CannedReply(AuditMixin, db.Model):
+    """59. canned_replies — Reusable support agent response templates."""
+    __tablename__ = "canned_replies"
+
+    title = db.Column(db.String(100), unique=True, nullable=False, index=True)
+    category = db.Column(db.String(50), default="GENERAL", nullable=False)
+    body = db.Column(db.Text, nullable=False)
+    is_active = db.Column(db.Boolean, default=True, server_default=db.true(), nullable=False)
+
+    def __repr__(self):
+        return f"<CannedReply title='{self.title}'>"

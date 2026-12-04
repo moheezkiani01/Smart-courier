@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Daily COD Reconciliation{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Daily COD Reconciliation</h1>
+    <p>Per-driver collected, deposited, approved, and remaining COD cash for {{ target_date.strftime('%d %b %Y') }}.</p>
+  </div>
+  <div class="d-flex gap-2 align-items-center">
+    <form method="GET" class="d-flex gap-2">
+      <input type="date" name="date" value="{{ target_date.isoformat() }}" class="form-control form-control-sm">
+      <button type="submit" class="btn btn-sm btn-outline-primary">Load</button>
+    </form>
+    <a href="{{ url_for('finance.cod_summary') }}" class="btn btn-sm btn-outline-secondary">Back to COD</a>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="table-responsive">
+    <table class="table table-clean mb-0">
+      <thead><tr><th>Driver</th><th>Branch</th><th class="text-end">Collected (Day)</th><th class="text-end">Deposited (Day)</th><th class="text-end">Approved (Day)</th><th class="text-end">Outstanding in Hand</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="fw-semibold">{{ r.driver.employee.user.full_name if r.driver.employee and r.driver.employee.user else r.driver.license_number }}</td>
+          <td class="small text-muted">{{ r.driver.employee.primary_branch.city if r.driver.employee and r.driver.employee.primary_branch else '' }}</td>
+          <td class="text-end">{{ paisa_to_pkr(r.collected_paisa) }}</td>
+          <td class="text-end">{{ paisa_to_pkr(r.deposited_paisa) }}</td>
+          <td class="text-end text-success fw-semibold">{{ paisa_to_pkr(r.approved_paisa) }}</td>
+          <td class="text-end text-danger fw-bold">{{ paisa_to_pkr(r.outstanding_paisa) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-center text-muted py-4">No drivers found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

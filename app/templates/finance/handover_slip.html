@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}COD Receipt Slip {{ handover.handover_number }}{% endblock %}
+{% block extra_css %}
+<style>
+@media print {
+  .app-topbar, .app-side, footer, .no-print { display: none !important; }
+  .app-shell, .app-main { display: block !important; height: auto !important; overflow: visible !important; padding: 0 !important; }
+}
+</style>
+{% endblock %}
+{% block content %}
+<div class="pg-head no-print">
+  <div>
+    <h1>COD Receipt Slip &mdash; {{ handover.handover_number }}</h1>
+    <p>Printable deposit acknowledgement.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <button type="button" class="btn btn-primary" onclick="window.print()"><i class="bi bi-printer me-1"></i>Print Slip</button>
+    <a href="{{ url_for('finance.handovers') }}" class="btn btn-outline-secondary">Back</a>
+  </div>
+</div>
+
+<section class="panel" style="max-width:720px;">
+  <div class="d-flex justify-content-between align-items-start border-bottom pb-3 mb-3">
+    <div>
+      <h2 class="h5 fw-bold mb-1">Smart Courier &mdash; COD Deposit Slip</h2>
+      <div class="small text-muted">{{ handover.branch.name if handover.branch else 'Branch Office' }}</div>
+    </div>
+    <div class="text-end">
+      <div class="fw-bold font-monospace">{{ handover.handover_number }}</div>
+      <span class="badge bg-success">{{ handover.handover_status }}</span>
+    </div>
+  </div>
+
+  <div class="row small mb-3">
+    <div class="col-6"><strong>Driver:</strong> {{ handover.driver.employee.user.full_name if handover.driver and handover.driver.employee and handover.driver.employee.user else '—' }}</div>
+    <div class="col-6 text-end"><strong>Method:</strong> {{ handover.method }}{% if handover.channel %} ({{ handover.channel }}){% endif %}</div>
+    <div class="col-6"><strong>Received by:</strong> {{ handover.decided_by.user.full_name if handover.decided_by and handover.decided_by.user else (handover.pay_to.user.full_name if handover.pay_to and handover.pay_to.user else 'Finance') }}</div>
+    <div class="col-6 text-end"><strong>Date:</strong> {{ format_datetime(handover.decided_at or handover.submitted_at) }}</div>
+  </div>
+
+  <table class="table table-sm table-bordered mb-3">
+    <thead class="table-light"><tr><th>#</th><th>Tracking Number</th><th>Recipient</th><th class="text-end">Amount</th></tr></thead>
+    <tbody>
+      {% for it in handover.items %}
+      <tr>
+        <td>{{ loop.index }}</td>
+        <td class="font-monospace">{{ it.cod_collection.shipment.tracking_number }}</td>
+        <td>{{ it.cod_collection.shipment.recipient_address.person_name if it.cod_collection.shipment.recipient_address else '' }}</td>
+        <td class="text-end">{{ paisa_to_pkr(it.amount_paisa) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="table-light"><th colspan="3" class="text-end">Total Confirmed</th><th class="text-end fw-bold">{{ paisa_to_pkr(handover.received_amount_paisa or handover.total_paisa) }}</th></tr>
+    </tfoot>
+  </table>
+
+  {% if handover.decision_note %}
+  <div class="small text-muted"><strong>Note:</strong> {{ handover.decision_note }}</div>
+  {% endif %}
+</section>
+{% endblock %}

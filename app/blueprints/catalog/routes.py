@@ -208,6 +208,8 @@ def quote_api():
             "quote": {
                 "base_fee_pkr": quote["base_fee_paisa"] / 100.0,
                 "packaging_fee_pkr": quote["packaging_fee_paisa"] / 100.0,
+                "surcharge_pkr": quote.get("surcharge_paisa", 0) / 100.0,
+                "surcharge_name": quote.get("surcharge_name"),
                 "discount_pkr": quote["discount_paisa"] / 100.0,
                 "tax_pkr": quote["tax_paisa"] / 100.0,
                 "total_pkr": quote["total_paisa"] / 100.0,
@@ -223,3 +225,75 @@ def quote_api():
         return jsonify({"status": "error", "message": str(ve)}), 400
     except Exception as e:
         return jsonify({"status": "error", "message": f"Unable to calculate rate: {str(e)}"}), 400
+
+
+@catalog_bp.route("/quote.json", methods=["GET", "POST"])
+def quote_json():
+    """Live JSON quote endpoint accepting GET params or POST JSON."""
+    data = request.get_json(silent=True) or request.args or {}
+    try:
+        quote = PricingService.calculate_quote(
+            service_type_id=int(data.get("service_type_id", 0)),
+            origin_zone_id=int(data.get("origin_zone_id", 0)),
+            destination_zone_id=int(data.get("destination_zone_id", 0)),
+            weight_grams=int(data.get("weight_grams") or 500),
+            packaging_type_id=int(data["packaging_type_id"]) if data.get("packaging_type_id") else None,
+            discount_code=(data.get("discount_code") or "").strip().upper() or None,
+        )
+        return jsonify({"status": "success", "quote": quote})
+    except (ValueError, TypeError) as e:
+        return jsonify({"status": "error", "message": str(e)}), 400
+
+
+@catalog_bp.route("/surcharges", methods=["GET", "POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER")
+def surcharges():
+    from app.models.catalog import SeasonalSurcharge
+    from app.utils.helpers import pkr_to_paisa
+
+    services = ServiceType.query.filter_by(is_deleted=False).all()
+    if request.method == "POST":
+        name = (request.form.get("name") or "").strip()
+        stype = (request.form.get("surcharge_type") or "PERCENTAGE").strip().upper()
+        try:
+            vf = date.fromisoformat(request.form.get("valid_from", ""))
+            vu = date.fromisoformat(request.form.get("valid_until", ""))
+            raw_val = request.form.get("value", "0")
+            val_int = pkr_to_paisa(raw_val) if stype == "FIXED" else int(float(raw_val) * 100)
+            if not name or val_int <= 0 or vu < vf:
+                raise ValueError("Provide valid surcharge name, positive value, and valid date range.")
+            svc_id = request.form.get("service_type_id", type=int) or None
+            s = SeasonalSurcharge(
+                name=name[:100],
+                valid_from=vf,
+                valid_until=vu,
+                surcharge_type=stype,
+                value=val_int,
+                applies_to_service_type_id=svc_id,
+                is_active=True,
+                created_by=current_user.id,
+            )
+            db.session.add(s)
+            db.session.commit()
+            flash(f"Seasonal surcharge '{name}' saved.", "success")
+            return redirect(url_for("catalog.surcharges"))
+        except Exception as e:
+            db.session.rollback()
+            flash(str(e), "danger")
+
+    items = SeasonalSurcharge.query.filter_by(is_deleted=False).order_by(SeasonalSurcharge.valid_from.desc()).all()
+    return render_template("catalog/surcharges.html", surcharges=items, services=services)
+
+
+@catalog_bp.route("/surcharges/<int:surcharge_id>/toggle", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER")
+def toggle_surcharge(surcharge_id):
+    from app.models.catalog import SeasonalSurcharge
+
+    s = SeasonalSurcharge.query.filter_by(id=surcharge_id, is_deleted=False).first_or_404()
+    s.is_active = not s.is_active
+    db.session.commit()
+    flash(f"Surcharge '{s.name}' {'enabled' if s.is_active else 'disabled'}.", "info")
+    return redirect(url_for("catalog.surcharges"))

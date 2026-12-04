@@ -298,10 +298,20 @@ def index():
 
     recent_shipments = shipments_q.order_by(Shipment.booked_at.desc()).limit(6).all()
 
+    from app.services.today_service import build_today
+
+    emp_obj = getattr(current_user, "employee", None)
+    drv_obj = emp_obj.driver_profile if emp_obj else None
+    cust_obj = getattr(current_user, "customer", None)
+    today_items = build_today(current_user, employee=emp_obj, driver=drv_obj, customer=cust_obj)
+    today_date = datetime.utcnow().strftime("%a, %d %b %Y")
+
     return render_template(
         "main/dashboard.html",
         is_cust=is_cust,
         branch_name=branch_name,
+        today_items=today_items,
+        today_date=today_date,
         total_shipments=total_shipments,
         at_booking=at_booking,
         in_transit=in_transit,

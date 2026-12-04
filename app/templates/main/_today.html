@@ -1,0 +1,12 @@
+<section class="today">
+  <div class="today-head"><strong>Today</strong><span>{{ today_date }}</span></div>
+  <div class="today-grid">
+    {% for i in today_items %}
+    <a class="today-item {{ i.tone }}" href="{{ i.url }}">
+      <b>{{ i.count }}</b><span>{{ i.label }}</span>
+    </a>
+    {% else %}
+    <div class="today-empty">Nothing needs your attention right now.</div>
+    {% endfor %}
+  </div>
+</section>

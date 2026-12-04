@@ -271,8 +271,8 @@ def test_super_admin_edits_user_role_resets_password_and_reactivates(client, app
     client.post("/auth/logout", follow_redirects=True)
 
 
-def test_all_56_tables_have_at_least_three_rows(app):
-    """10. Every one of the 56 business tables has >= 3 rows after seeding."""
+def test_all_60_tables_have_at_least_three_rows(app):
+    """10. Every one of the 60 business tables has >= 3 rows after seeding."""
     from sqlalchemy import text
     with app.app_context():
         low = []
@@ -280,7 +280,7 @@ def test_all_56_tables_have_at_least_three_rows(app):
             cnt = db.session.execute(text(f'SELECT COUNT(*) FROM "{name}"')).scalar()
             if cnt < 3:
                 low.append((name, cnt))
-        assert len(db.metadata.tables) == 56
+        assert len(db.metadata.tables) == 60
         assert low == [], f"Tables below 3 rows: {low}"
 
 

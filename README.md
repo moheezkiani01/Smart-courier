@@ -8,7 +8,7 @@ Developed for **Web Engineering (CSE601330)** according to the authoritative **F
 
 ## Key Highlights & Architectural Features
 
-- **Relational Scope:** **Exactly 56 fully interconnected SQLAlchemy business tables** (surpassing the rubric requirement of 40), including `customer_feedback` (#56).
+- **Relational Scope:** **Exactly 60 fully interconnected SQLAlchemy business tables** (surpassing the rubric requirement of 40), including `customer_feedback` (#56), `cod_handovers` (#57), `cod_handover_items` (#58), `canned_replies` (#59), and `seasonal_surcharges` (#60).
 - **Relational Integrity:** SQLite foreign key enforcement enabled on every connection via connection listener (`PRAGMA foreign_keys = ON`). Zero foreign key violations.
 - **Universal Audit Trail & Lifecycle:** Every business table inherits 9 universal audit columns from `AuditMixin` (`id`, `is_deleted`, `created_at`, `created_by`, `updated_at`, `updated_by`, `status`, `deleted_at`, `deleted_by`).
 - **Precision Money & Weight:** Monetary values stored as integer Paisa (1 PKR = 100 Paisa) to eliminate floating-point drift. Weights stored in integer grams.
@@ -19,18 +19,42 @@ Developed for **Web Engineering (CSE601330)** according to the authoritative **F
 
 ---
 
-## 56 Relational Database Tables Inventory
+## 60 Relational Database Tables Inventory
 
 | Domain Group | Count | Tables |
 |---|---|---|
 | **A. Authentication & RBAC** | 6 | `users`, `roles`, `permissions`, `user_roles`, `role_permissions`, `login_sessions` |
 | **B. Organization & Staff** | 6 | `branches`, `hubs`, `employees`, `employee_branches`, `service_zones`, `branch_zones` |
-| **C. Customers & Catalog** | 10 | `customers`, `customer_contacts`, `customer_addresses`, `recipient_profiles`, `recipient_addresses`, `service_types`, `parcel_categories`, `packaging_types`, `rate_cards`, `rate_card_rules` |
+| **C. Customers & Catalog** | 11 | `customers`, `customer_contacts`, `customer_addresses`, `recipient_profiles`, `recipient_addresses`, `service_types`, `parcel_categories`, `packaging_types`, `rate_cards`, `rate_card_rules`, `seasonal_surcharges` |
 | **D. Shipment Booking** | 8 | `shipments`, `shipment_items`, `shipment_addresses`, `shipment_services`, `shipment_documents`, `pickup_requests`, `pickup_assignments`, `shipment_status_history` |
 | **E. Dispatch & Delivery** | 11 | `routes`, `route_stops`, `hub_transfers`, `shipment_scans`, `tracking_events`, `delivery_attempts`, `delivery_proofs`, `delivery_exceptions`, `vehicles`, `drivers`, `vehicle_assignments` |
-| **F. Finance & Payments** | 8 | `invoices`, `invoice_items`, `payments`, `cod_collections`, `cod_remittances`, `refunds`, `discounts`, `shipment_discounts` |
-| **G. Support & Auditing** | 7 | `support_tickets`, `ticket_messages`, `notifications`, `notification_templates`, `audit_logs`, `app_settings`, `customer_feedback` |
-| **Total Business Models** | **56** | **All 56 tables connected via explicit primary & foreign keys** |
+| **F. Finance & Payments** | 10 | `invoices`, `invoice_items`, `payments`, `cod_collections`, `cod_remittances`, `refunds`, `discounts`, `shipment_discounts`, `cod_handovers`, `cod_handover_items` |
+| **G. Support & Auditing** | 8 | `support_tickets`, `ticket_messages`, `notifications`, `notification_templates`, `audit_logs`, `app_settings`, `customer_feedback`, `canned_replies` |
+| **Total Business Models** | **60** | **All 60 tables connected via explicit primary & foreign keys** |
+
+---
+
+## COD Settlement Flow (Driver -> Finance)
+
+```
+Driver collects COD            ──►  CodCollection: COLLECTED
+        │
+        ├── A) CASH   ─ Driver gives cash to Finance in person
+        │              Finance opens "Receive Cash", picks driver, ticks the collections,
+        │              counts and enters the cash  ──►  Handover: APPROVED (slip printed)
+        │                                              Collections: HANDED_OVER
+        │
+        └── B) ONLINE ─ Driver sends money via bank / JazzCash / Easypaisa
+                       Driver opens "Pay Online": ticks collections, chooses bank, enters
+                       transaction ID, date/time, uploads receipt, picks Finance Officer
+                       ──►  Handover: PENDING_APPROVAL   Collections: SUBMITTED
+                       Finance checks their bank/wallet, then:
+                         ├─ Approve (received amount == expected) ──► APPROVED, HANDED_OVER
+                         └─ Reject (reason required)              ──► REJECTED, back to COLLECTED
+                       Driver may cancel while still pending      ──► CANCELLED, back to COLLECTED
+
+Later: Finance remits HANDED_OVER collections to merchant         ──►  REMITTED
+```
 
 ---
 

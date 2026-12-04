@@ -6,9 +6,14 @@
         <h2 class="h3 mb-0">Billing Invoices</h2>
         <p class="text-muted mb-0">Customer freight invoices, fee settlements, payment postings, and refund audits.</p>
     </div>
-    {% if caps.can_view_cod %}
+    <div class="d-flex gap-2">
+        {% if caps.is_staff %}
+        <a href="{{ url_for('finance.invoice_aging') }}" class="btn btn-outline-primary"><i class="bi bi-hourglass-split me-1"></i>Invoice Aging</a>
+        {% endif %}
+        {% if caps.can_view_cod %}
         <a href="{{ url_for('finance.cod_summary') }}" class="btn btn-outline-secondary"><i class="bi bi-cash-stack me-1"></i>COD Reconciliation</a>
-    {% endif %}
+        {% endif %}
+    </div>
 </div>
 
 <!-- Filters Bar -->

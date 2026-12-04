@@ -164,3 +164,25 @@ class RateCardRule(AuditMixin, db.Model):
     extra_per_kg_paisa = db.Column(db.Integer, default=0, nullable=False)
 
     rate_card = db.relationship("RateCard", foreign_keys=[rate_card_id], back_populates="rules")
+
+
+class SeasonalSurcharge(AuditMixin, db.Model):
+    """60. seasonal_surcharges — Temporary holiday / peak-season freight surcharges."""
+    __tablename__ = "seasonal_surcharges"
+    __table_args__ = (
+        db.CheckConstraint("surcharge_type IN ('FIXED', 'PERCENTAGE')", name="chk_surcharge_type"),
+        db.CheckConstraint("value > 0", name="chk_surcharge_val_pos"),
+    )
+
+    name = db.Column(db.String(100), unique=True, nullable=False, index=True)
+    valid_from = db.Column(db.Date, nullable=False)
+    valid_until = db.Column(db.Date, nullable=False)
+    surcharge_type = db.Column(db.String(20), nullable=False)  # FIXED (paisa) or PERCENTAGE (basis points, 1000=10%)
+    value = db.Column(db.Integer, nullable=False)
+    applies_to_service_type_id = db.Column(db.Integer, db.ForeignKey("service_types.id", ondelete="SET NULL"), nullable=True)
+    is_active = db.Column(db.Boolean, default=True, server_default=db.true(), nullable=False)
+
+    service_type = db.relationship("ServiceType", foreign_keys=[applies_to_service_type_id])
+
+    def __repr__(self):
+        return f"<SeasonalSurcharge name='{self.name}' type='{self.surcharge_type}' val={self.value}>"

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Late Parcel Board{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Late Parcel Board</h1>
+    <p>Shipments past their promised delivery date and not yet delivered or cancelled.</p>
+  </div>
+  <a href="{{ url_for('shipments.index') }}" class="btn btn-outline-secondary">All Shipments</a>
+</div>
+
+<section class="panel">
+  <div class="table-responsive">
+    <table class="table table-clean mb-0">
+      <thead><tr><th>Tracking #</th><th>Customer</th><th>Route</th><th>Promised Date</th><th>Days Late</th><th>Status</th><th class="text-end">Action</th></tr></thead>
+      <tbody>
+        {% for s in shipments %}
+        {% set days_late = (today - s.promised_delivery_date).days %}
+        <tr>
+          <td class="fw-semibold"><a href="{{ url_for('shipments.show', shipment_id=s.id) }}">{{ s.tracking_number }}</a></td>
+          <td>{{ s.customer.full_name }}<div class="small text-muted">{{ s.customer.phone }}</div></td>
+          <td class="small">{{ s.origin_branch.city }} &rarr; {{ s.destination_branch.city if s.destination_branch else '—' }}</td>
+          <td class="small">{{ s.promised_delivery_date.strftime('%d %b %Y') }}</td>
+          <td><span class="badge bg-danger">{{ days_late }} d late</span></td>
+          <td><span class="badge bg-warning text-dark">{{ s.shipment_status }}</span></td>
+          <td class="text-end">
+            <a href="{{ url_for('shipments.show', shipment_id=s.id) }}" class="btn btn-sm btn-outline-primary">Inspect</a>
+            <a href="tel:{{ s.customer.phone }}" class="btn btn-sm btn-outline-success">Call Customer</a>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-center text-muted py-4">No late parcels right now.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

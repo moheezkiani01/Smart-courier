@@ -42,7 +42,14 @@ def index():
 
     if q:
         query = query.filter(Shipment.tracking_number.contains(q))
-    if status_filter:
+    if status_filter == "LATE":
+        from datetime import date
+        query = query.filter(
+            Shipment.promised_delivery_date.isnot(None),
+            Shipment.promised_delivery_date < date.today(),
+            Shipment.shipment_status.notin_(["DELIVERED", "CANCELLED", "RETURNED_TO_SENDER"]),
+        )
+    elif status_filter:
         query = query.filter(Shipment.shipment_status == status_filter)
 
     shipments_list = query.order_by(Shipment.booked_at.desc()).all()
@@ -179,6 +186,8 @@ def new():
             "line1": form.sender_line1.data.strip(),
             "city": form.sender_city.data.strip(),
             "postal_code": form.sender_postal.data.strip() if form.sender_postal.data else None,
+            "landmark": form.sender_landmark.data.strip() if form.sender_landmark.data else None,
+            "call_before_arrival": bool(form.sender_call_before.data),
         }
         recipient_data = {
             "name": form.recipient_name.data.strip(),
@@ -187,6 +196,8 @@ def new():
             "line1": form.recipient_line1.data.strip(),
             "city": form.recipient_city.data.strip(),
             "postal_code": form.recipient_postal.data.strip() if form.recipient_postal.data else None,
+            "landmark": form.recipient_landmark.data.strip() if form.recipient_landmark.data else None,
+            "call_before_arrival": bool(form.recipient_call_before.data),
         }
         items_data = [{
             "description": form.item_description.data.strip(),
@@ -251,12 +262,48 @@ def new():
                 discount_code=form.discount_code.data.strip() if form.discount_code.data else None,
                 schedule_pickup=schedule_pickup,
                 pickup_notes=pickup_notes,
+                preferred_slot=form.preferred_slot.data if hasattr(form, "preferred_slot") else "ANYTIME",
+                slot_note=form.slot_note.data if hasattr(form, "slot_note") else None,
             )
             flash(f"Shipment booked successfully! Tracking Number: {shipment.tracking_number}", "success")
             return redirect(url_for("shipments.show", shipment_id=shipment.id))
         except Exception as e:
             db.session.rollback()
             flash(f"Booking Error: {str(e)}", "danger")
+
+    if request.method == "GET":
+        repeat_id = request.args.get("repeat", type=int)
+        if repeat_id:
+            src = Shipment.query.filter_by(id=repeat_id, is_deleted=False).first()
+            if src:
+                if is_customer and current_user.customer and src.customer_id != current_user.customer.id:
+                    abort(403)
+                if not is_customer:
+                    require_any_branch(src.origin_branch_id, src.destination_branch_id)
+                if src.sender_address:
+                    form.sender_name.data = src.sender_address.person_name
+                    form.sender_phone.data = src.sender_address.phone
+                    form.sender_line1.data = src.sender_address.line1
+                    form.sender_city.data = src.sender_address.city
+                    form.sender_postal.data = src.sender_address.postal_code
+                    form.sender_landmark.data = src.sender_address.landmark
+                    form.sender_zone_id.data = src.sender_address.zone_id
+                if src.recipient_address:
+                    form.recipient_name.data = src.recipient_address.person_name
+                    form.recipient_phone.data = src.recipient_address.phone
+                    form.recipient_line1.data = src.recipient_address.line1
+                    form.recipient_city.data = src.recipient_address.city
+                    form.recipient_postal.data = src.recipient_address.postal_code
+                    form.recipient_landmark.data = src.recipient_address.landmark
+                    form.recipient_zone_id.data = src.recipient_address.zone_id
+                form.service_type_id.data = src.service_type_id
+                form.parcel_category_id.data = src.parcel_category_id
+                form.packaging_type_id.data = src.packaging_type_id
+                form.weight_grams.data = src.weight_grams
+                form.preferred_slot.data = src.preferred_slot
+                form.slot_note.data = src.slot_note
+                if src.items:
+                    form.item_description.data = src.items[0].description
 
     return render_template("shipments/new.html", form=form, is_customer=is_customer)
 
@@ -458,6 +505,13 @@ def download_document(shipment_id, document_id):
         require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
     doc = ShipmentDocument.query.filter_by(id=document_id, shipment_id=shipment.id, is_deleted=False).first_or_404()
+    if doc.document_blob:
+        from flask import Response
+        return Response(
+            doc.document_blob,
+            mimetype=doc.mime_type or "application/octet-stream",
+            headers={"Content-Disposition": f'inline; filename="{doc.original_filename or "document"}"'},
+        )
     doc_dir = os.path.join(current_app.config.get("UPLOAD_FOLDER", os.path.join(os.getcwd(), "uploads")), "documents")
     file_path = os.path.join(doc_dir, doc.stored_filename)
     if not os.path.isfile(file_path):
@@ -524,5 +578,70 @@ def submit_feedback(shipment_id):
         flash("Thank you for rating your delivery!", "success")
 
     db.session.commit()
+    return redirect(url_for("shipments.show", shipment_id=shipment.id))
+
+
+@shipments_bp.route("/<int:shipment_id>/photos", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "HUB_OPERATOR", "DISPATCHER", "DRIVER")
+def upload_photo(shipment_id):
+    from app.models.shipments import ShipmentDocument
+    from app.services.cod_handover_service import read_receipt
+
+    shipment = Shipment.query.filter_by(id=shipment_id, is_deleted=False).first_or_404()
+    if current_user.has_role("DRIVER") and not is_super():
+        drv = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee) else None
+        if not drv:
+            abort(403)
+    elif not is_super():
+        require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
+
+    photo_type = (request.form.get("photo_type") or "PARCEL_PHOTO").strip().upper()
+    if photo_type not in ("PICKUP_PHOTO", "HUB_PHOTO", "DELIVERY_PHOTO", "PARCEL_PHOTO"):
+        photo_type = "PARCEL_PHOTO"
+
+    f = request.files.get("photo")
+    try:
+        blob, mime, ext = read_receipt(f)
+        if mime not in ("image/jpeg", "image/png"):
+            raise ValueError("Parcel condition photos must be JPG or PNG images.")
+        doc = ShipmentDocument(
+            shipment_id=shipment.id,
+            uploaded_by_user_id=current_user.id,
+            document_type=photo_type,
+            stored_filename=f"photo_{shipment.tracking_number}_{photo_type.lower()}{ext}",
+            original_filename=f"{photo_type.lower()}_{shipment.tracking_number}{ext}",
+            mime_type=mime,
+            file_size=len(blob),
+            document_blob=blob,
+            created_by=current_user.id,
+        )
+        db.session.add(doc)
+        log_audit("UPLOAD_PARCEL_PHOTO", "Shipment", shipment.id, after={"type": photo_type, "size": len(blob)}, user_id=current_user.id)
+        db.session.commit()
+        flash("Parcel condition photo uploaded.", "success")
+    except ValueError as e:
+        db.session.rollback()
+        flash(str(e), "danger")
+    return redirect(url_for("shipments.show", shipment_id=shipment.id))
+
+
+@shipments_bp.route("/<int:shipment_id>/otp-override", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "DISPATCHER")
+def otp_override(shipment_id):
+    from app.services.dispatch_service import DispatchService
+
+    shipment = Shipment.query.filter_by(id=shipment_id, is_deleted=False).first_or_404()
+    if not is_super():
+        require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
+
+    reason = request.form.get("reason", "")
+    try:
+        new_otp = DispatchService.override_otp_lock(shipment.id, current_user.id, reason)
+        flash(f"Delivery OTP reset & unlocked. New simulated OTP: {new_otp}", "success")
+    except ValueError as e:
+        db.session.rollback()
+        flash(str(e), "danger")
     return redirect(url_for("shipments.show", shipment_id=shipment.id))
 

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Review Deposit {{ handover.handover_number }}{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Deposit {{ handover.handover_number }}</h1>
+    <p>{{ handover.branch.name if handover.branch else '' }} &middot; Submitted {{ format_datetime(handover.submitted_at) }}</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('finance.handovers') }}" class="btn btn-outline-secondary">Back to Queue</a>
+    {% if handover.handover_status == 'APPROVED' %}
+    <a href="{{ url_for('finance.handover_slip', handover_id=handover.id) }}" class="btn btn-outline-primary"><i class="bi bi-printer me-1"></i>Print Slip</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-6">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Deposit facts</h2>
+        {% set tone = 'success' if handover.handover_status == 'APPROVED' else ('danger' if handover.handover_status == 'REJECTED' else ('secondary' if handover.handover_status == 'CANCELLED' else 'warning text-dark')) %}
+        <span class="badge bg-{{ tone }}">{{ handover.handover_status.replace('_', ' ') }}</span>
+      </div>
+      <dl class="row small mb-0">
+        <dt class="col-sm-4 text-muted">Driver</dt><dd class="col-sm-8 fw-semibold">{{ handover.driver.employee.user.full_name if handover.driver and handover.driver.employee and handover.driver.employee.user else '—' }}</dd>
+        <dt class="col-sm-4 text-muted">Branch</dt><dd class="col-sm-8">{{ handover.branch.name if handover.branch else '—' }}</dd>
+        <dt class="col-sm-4 text-muted">Method / Channel</dt><dd class="col-sm-8">{{ handover.method }}{% if handover.channel %} &mdash; {{ handover.channel }}{% endif %}</dd>
+        {% if handover.reference_code %}
+        <dt class="col-sm-4 text-muted">Transaction ID</dt><dd class="col-sm-8 font-monospace">{{ handover.reference_code }}</dd>
+        {% endif %}
+        {% if handover.transferred_at %}
+        <dt class="col-sm-4 text-muted">Transfer Time</dt><dd class="col-sm-8">{{ format_datetime(handover.transferred_at) }}</dd>
+        {% endif %}
+        {% if handover.sender_note %}
+        <dt class="col-sm-4 text-muted">Sender Note</dt><dd class="col-sm-8">{{ handover.sender_note }}</dd>
+        {% endif %}
+        <dt class="col-sm-4 text-muted">Pay To Officer</dt><dd class="col-sm-8">{{ handover.pay_to.user.full_name if handover.pay_to and handover.pay_to.user else '—' }}</dd>
+        <dt class="col-sm-4 text-muted">Expected Total</dt><dd class="col-sm-8 fw-bold text-primary">{{ paisa_to_pkr(handover.total_paisa) }}</dd>
+        {% if handover.decided_at %}
+        <dt class="col-sm-4 text-muted">Decided</dt><dd class="col-sm-8">{{ format_datetime(handover.decided_at) }} by {{ handover.decided_by.user.full_name if handover.decided_by and handover.decided_by.user else 'Finance' }}</dd>
+        {% endif %}
+        {% if handover.decision_note %}
+        <dt class="col-sm-4 text-muted">Decision Note</dt><dd class="col-sm-8 text-danger fw-semibold">{{ handover.decision_note }}</dd>
+        {% endif %}
+      </dl>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Collections ({{ handover.items|length }})</h2></div>
+      <table class="table table-clean mb-0">
+        <thead><tr><th>Tracking #</th><th>Recipient</th><th class="text-end">Amount</th></tr></thead>
+        <tbody>
+          {% for it in handover.items %}
+          <tr>
+            <td><a href="{{ url_for('shipments.show', shipment_id=it.cod_collection.shipment_id) }}">{{ it.cod_collection.shipment.tracking_number }}</a></td>
+            <td class="small text-muted">{{ it.cod_collection.shipment.recipient_address.person_name if it.cod_collection.shipment.recipient_address else '' }}</td>
+            <td class="text-end fw-semibold">{{ paisa_to_pkr(it.amount_paisa) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <div class="col-lg-6">
+    <section class="panel">
+      <div class="panel-head"><h2>Receipt preview</h2></div>
+      {% if handover.receipt_name %}
+        {% if handover.receipt_mime == 'application/pdf' %}
+        <iframe src="{{ url_for('finance.handover_receipt', handover_id=handover.id) }}" style="width:100%;height:320px;border:1px solid #e2e8f0;border-radius:8px;"></iframe>
+        {% else %}
+        <img src="{{ url_for('finance.handover_receipt', handover_id=handover.id) }}" alt="Payment Receipt" class="img-fluid rounded border">
+        {% endif %}
+        <div class="mt-2"><a href="{{ url_for('finance.handover_receipt', handover_id=handover.id) }}" target="_blank" class="small">Open receipt in full view</a></div>
+      {% else %}
+        <p class="text-muted small mb-0">No file receipt (cash received in person).</p>
+      {% endif %}
+    </section>
+
+    {% if handover.handover_status == 'PENDING_APPROVAL' and caps.can_manage_cod %}
+    <section class="panel">
+      <div class="panel-head"><h2>Finance decision</h2></div>
+      <form action="{{ url_for('finance.approve_handover', handover_id=handover.id) }}" method="POST" class="mb-4 pb-3 border-bottom">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Received amount in account (PKR)</label>
+          <input type="text" name="received_amount" class="form-control" value="{{ '%.2f' % (handover.total_paisa / 100.0) }}" required>
+        </div>
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="confirmReceived" name="confirm_received" required>
+          <label class="form-check-label small fw-semibold" for="confirmReceived">Money is in my account</label>
+        </div>
+        <button type="submit" class="btn btn-success w-100"><i class="bi bi-check-lg me-1"></i>Approve Deposit</button>
+      </form>
+
+      <form action="{{ url_for('finance.reject_handover', handover_id=handover.id) }}" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Rejection reason (sent to driver)</label>
+          <input type="text" name="reason" class="form-control" placeholder="e.g. Amount not received in account" minlength="5" required>
+        </div>
+        <button type="submit" class="btn btn-outline-danger w-100"><i class="bi bi-x-lg me-1"></i>Reject Deposit</button>
+      </form>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

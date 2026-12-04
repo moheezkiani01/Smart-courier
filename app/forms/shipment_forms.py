@@ -21,6 +21,8 @@ class ShipmentBookingForm(FlaskForm):
     sender_line1 = StringField("Sender Complete Address", validators=[DataRequired(), Length(max=255)])
     sender_city = StringField("Sender City", validators=[DataRequired(), Length(max=100)])
     sender_postal = StringField("Sender Postal Code", validators=[Optional(), Length(max=20)])
+    sender_landmark = StringField("Sender Landmark (Optional)", validators=[Optional(), Length(max=150)])
+    sender_call_before = BooleanField("Call sender before pickup", default=True)
     save_sender_address = BooleanField("Save this address to my Address Book", default=False)
 
     # Recipient Address Snapshot Fields
@@ -30,6 +32,8 @@ class ShipmentBookingForm(FlaskForm):
     recipient_line1 = StringField("Recipient Complete Address", validators=[DataRequired(), Length(max=255)])
     recipient_city = StringField("Recipient City", validators=[DataRequired(), Length(max=100)])
     recipient_postal = StringField("Recipient Postal Code", validators=[Optional(), Length(max=20)])
+    recipient_landmark = StringField("Recipient Landmark (Optional)", validators=[Optional(), Length(max=150)])
+    recipient_call_before = BooleanField("Call recipient before arrival", default=True)
     save_recipient = BooleanField("Save this recipient to my Address Book", default=False)
 
     # Parcel Item Details
@@ -50,6 +54,18 @@ class ShipmentBookingForm(FlaskForm):
         default="PICKUP",
         validators=[DataRequired()]
     )
+    preferred_slot = SelectField(
+        "Delivery Time Slot",
+        choices=[
+            ("ANYTIME", "Anytime"),
+            ("MORNING", "Morning (09:00 AM - 01:00 PM)"),
+            ("AFTERNOON", "Afternoon (01:00 PM - 05:00 PM)"),
+            ("EVENING", "Evening (05:00 PM - 08:00 PM)"),
+        ],
+        default="ANYTIME",
+        validators=[Optional()],
+    )
+    slot_note = StringField("Slot / Timing Note (Optional)", validators=[Optional(), Length(max=120)])
     pickup_time_slot = SelectField(
         "Preferred Pickup Time Window",
         choices=[

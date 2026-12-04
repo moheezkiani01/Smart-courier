@@ -13,6 +13,38 @@
     </div>
 </div>
 
+{% if expiring_drivers or service_due_vehicles %}
+<div class="alert alert-warning small shadow-sm mb-3">
+    <strong>Fleet &amp; Licence Warnings (within 30 days):</strong>
+    {% for d in expiring_drivers %}<span>Driver {{ d.employee.user.full_name }} licence expires {{ d.license_expires_on }}.</span> {% endfor %}
+    {% for v in service_due_vehicles %}<span>Vehicle {{ v.plate_number }} service due {{ v.service_due_on }}.</span> {% endfor %}
+</div>
+{% endif %}
+
+{% if pending_reschedules %}
+<section class="panel mb-3">
+    <div class="panel-head"><h2>Pending Customer Redelivery Reschedules</h2></div>
+    <table class="table table-clean mb-0">
+        <thead><tr><th>Tracking #</th><th>Requested Slot</th><th>Note</th><th class="text-end">Confirm</th></tr></thead>
+        <tbody>
+            {% for ps in pending_reschedules %}
+            <tr>
+                <td><a href="{{ url_for('shipments.show', shipment_id=ps.id) }}" class="fw-semibold">{{ ps.tracking_number }}</a></td>
+                <td><span class="badge bg-warning text-dark">{{ ps.reschedule_slot }}</span></td>
+                <td class="small text-muted">{{ ps.reschedule_note or '—' }}</td>
+                <td class="text-end">
+                    <form method="POST" action="{{ url_for('dispatch.confirm_reschedule', shipment_id=ps.id) }}" class="d-inline">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-sm btn-success">Confirm</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endif %}
+
 <div class="card shadow-sm border-0">
     <div class="card-body p-0">
         <div class="table-responsive">

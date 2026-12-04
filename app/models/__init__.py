@@ -1,6 +1,6 @@
 """
 Models Registry for Smart Courier & Parcel Delivery Management System.
-Imports and exposes all 56 SQLAlchemy business models.
+Imports and exposes all 60 SQLAlchemy business models.
 """
 from app.models.base import AuditMixin
 
@@ -36,6 +36,7 @@ from app.models.catalog import (
     PackagingType,
     RateCard,
     RateCardRule,
+    SeasonalSurcharge,
 )
 
 # Group D: Shipment Booking & Pickup (8 tables, #23–30)
@@ -75,9 +76,11 @@ from app.models.finance import (
     Refund,
     Discount,
     ShipmentDiscount,
+    CodHandover,
+    CodHandoverItem,
 )
 
-# Group G: Support, Notifications & Auditing (7 tables, #50–56)
+# Group G: Support, Notifications & Auditing (8 tables, #50–56, #59)
 from app.models.support import (
     SupportTicket,
     TicketMessage,
@@ -86,6 +89,7 @@ from app.models.support import (
     AuditLog,
     AppSetting,
     CustomerFeedback,
+    CannedReply,
 )
 
 __all__ = [
@@ -115,6 +119,7 @@ __all__ = [
     "PackagingType",
     "RateCard",
     "RateCardRule",
+    "SeasonalSurcharge",
     # Group D (23-30)
     "Shipment",
     "ShipmentItem",
@@ -145,7 +150,9 @@ __all__ = [
     "Refund",
     "Discount",
     "ShipmentDiscount",
-    # Group G (50-56)
+    "CodHandover",
+    "CodHandoverItem",
+    # Group G (50-56, 59)
     "SupportTicket",
     "TicketMessage",
     "Notification",
@@ -153,4 +160,5 @@ __all__ = [
     "AuditLog",
     "AppSetting",
     "CustomerFeedback",
+    "CannedReply",
 ]

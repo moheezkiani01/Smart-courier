@@ -31,16 +31,14 @@
                         <td class="fw-bold">{{ c.shipment.tracking_number }}</td>
                         <td class="small text-muted">{{ format_datetime(c.collected_at) }}</td>
                         <td class="fw-bold text-success">{{ paisa_to_pkr(c.amount_paisa) }}</td>
-                        <td><span class="badge bg-{{ 'success' if c.collection_status == 'REMITTED' else ('info text-dark' if c.collection_status == 'HANDED_OVER' else 'warning text-dark') }}">{{ c.collection_status.replace('_', ' ') }}</span></td>
+                        <td><span class="badge bg-{{ 'success' if c.collection_status == 'REMITTED' else ('info text-dark' if c.collection_status in ('HANDED_OVER', 'SUBMITTED') else 'warning text-dark') }}">{{ c.collection_status.replace('_', ' ') }}</span></td>
                         <td class="text-end">
                             {% if c.collection_status == 'COLLECTED' %}
-                            <form action="{{ url_for('drivers.submit_cod') }}" method="POST" class="d-inline" onsubmit="return confirm('Hand this cash over to Finance?');">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                <input type="hidden" name="collection_id" value="{{ c.id }}">
-                                <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-send me-1"></i>Submit to Finance</button>
-                            </form>
+                            <a href="{{ url_for('drivers.pay_online') }}" class="btn btn-sm btn-primary"><i class="bi bi-bank me-1"></i>Pay Online / Cash in Hand</a>
+                            {% elif c.collection_status == 'SUBMITTED' %}
+                            <a href="{{ url_for('drivers.cash') }}" class="small text-muted">Pending Finance Approval</a>
                             {% elif c.collection_status == 'HANDED_OVER' %}
-                            <span class="small text-muted">Submitted &mdash; with Finance</span>
+                            <span class="small text-muted">Approved &mdash; with Finance</span>
                             {% else %}
                             <span class="small text-muted">Settled</span>
                             {% endif %}
@@ -82,9 +80,16 @@
                         <td><span class="badge bg-secondary">#{{ stop.stop_sequence }}</span></td>
                         <td class="fw-bold"><a href="{{ url_for('shipments.show', shipment_id=stop.shipment.id) }}">{{ stop.shipment.tracking_number }}</a></td>
                         <td>
-                            <div class="fw-semibold">{{ stop.shipment.recipient_address.person_name if stop.shipment.recipient_address else 'Recipient' }}</div>
+                            <div class="fw-semibold">{{ stop.shipment.recipient_address.person_name if stop.shipment.recipient_address else 'Recipient' }}
+                                <span class="badge bg-light text-dark border ms-1">{{ stop.shipment.preferred_slot }}</span>
+                            </div>
                             <div class="small text-muted">{{ stop.shipment.recipient_address.line1 if stop.shipment.recipient_address else '' }}, {{ stop.shipment.recipient_address.city if stop.shipment.recipient_address else '' }}</div>
-                            <div class="small text-muted"><i class="bi bi-telephone me-1"></i>{{ stop.shipment.recipient_address.phone if stop.shipment.recipient_address else '' }}</div>
+                            {% if stop.shipment.recipient_address and stop.shipment.recipient_address.landmark %}
+                            <div class="small text-primary"><strong>Landmark:</strong> {{ stop.shipment.recipient_address.landmark }}</div>
+                            {% endif %}
+                            {% if stop.shipment.slot_note %}<div class="small text-muted">Note: {{ stop.shipment.slot_note }}</div>{% endif %}
+                            {% set rphone = stop.shipment.recipient_address.phone if stop.shipment.recipient_address else '' %}
+                            <div class="small mt-1"><a href="tel:{{ rphone }}" class="btn btn-sm btn-outline-success py-0 px-2"><i class="bi bi-telephone me-1"></i>{{ rphone }}</a></div>
                         </td>
                         <td class="fw-bold text-success">{{ paisa_to_pkr(stop.shipment.cod_due_paisa) }}</td>
                         <td>
@@ -130,11 +135,23 @@
 
                                                 <!-- If attempt is already successful, show proof form -->
                                                 {% if stop.shipment.delivery_attempts and stop.shipment.delivery_attempts[-1].outcome == 'SUCCESS' and not stop.shipment.delivery_proof %}
-                                                <form action="{{ url_for('drivers.record_proof') }}" method="POST" class="border rounded p-2 bg-light mb-3">
+                                                <form action="{{ url_for('drivers.record_proof') }}" method="POST" enctype="multipart/form-data" class="border rounded p-2 bg-light mb-3">
                                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                                     <input type="hidden" name="attempt_id" value="{{ stop.shipment.delivery_attempts[-1].id }}">
                                                     <label class="form-label small fw-semibold">Receiver Full Name / Signature</label>
                                                     <input type="text" name="received_by_name" class="form-control form-control-sm mb-2" placeholder="e.g. Asad Khan (Self)" required>
+                                                    {% if stop.shipment.delivery_otp_hash %}
+                                                    <label class="form-label small fw-semibold">4-Digit Delivery OTP</label>
+                                                    <input type="text" name="otp_code" maxlength="4" class="form-control form-control-sm mb-2" placeholder="4-digit code from recipient">
+                                                    <div class="form-check mb-2">
+                                                        <input class="form-check-input" type="checkbox" name="no_phone" id="noPhone{{ stop.id }}">
+                                                        <label class="form-check-label small" for="noPhone{{ stop.id }}">Recipient has no phone (use CNIC last-4)</label>
+                                                    </div>
+                                                    {% endif %}
+                                                    <label class="form-label small fw-semibold">Receiver CNIC Last 4 Digits {% if stop.shipment.cod_due_paisa >= 1000000 %}<span class="text-danger">(Required for COD &ge; Rs. 10,000)</span>{% else %}(Optional){% endif %}</label>
+                                                    <input type="text" name="cnic_last4" maxlength="4" pattern="\d{4}" class="form-control form-control-sm mb-2" placeholder="e.g. 5671">
+                                                    <label class="form-label small fw-semibold">Parcel Condition Photo (Optional JPG/PNG)</label>
+                                                    <input type="file" name="photo" accept=".jpg,.jpeg,.png,image/jpeg,image/png" class="form-control form-control-sm mb-2">
                                                     <button type="submit" class="btn btn-sm btn-primary w-100">Submit Delivery Proof</button>
                                                 </form>
                                                 {% endif %}

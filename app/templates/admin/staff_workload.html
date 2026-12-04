@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Staff Workload{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Staff Workload</h1>
+    <p>Active assignments across branch staff members.</p>
+  </div>
+  <a href="{{ url_for('admin.users') }}" class="btn btn-outline-secondary">Staff Directory</a>
+</div>
+
+<section class="panel">
+  <div class="table-responsive">
+    <table class="table table-clean mb-0">
+      <thead><tr><th>Employee</th><th>Role / Title</th><th>Open Pickups</th><th>Active Routes</th><th>Open Tickets</th><th>Pending Handovers</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="fw-semibold">{{ r.employee.user.full_name }} <div class="small text-muted">{{ r.employee.employee_no }}</div></td>
+          <td class="small">{{ r.employee.job_title }}</td>
+          <td>{{ r.open_pickups }}</td>
+          <td>{{ r.active_routes }}</td>
+          <td>{{ r.open_tickets }}</td>
+          <td>{{ r.pending_handovers }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-center text-muted py-4">No staff members found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

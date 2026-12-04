@@ -40,14 +40,8 @@ def test_app_shell_css_single_unified_scrollbar():
 
 def test_dashboard_renders_single_document_flow(client, app):
     """Verify rendered dashboard page renders cleanly in app-shell layout."""
-    with app.app_context():
-        user = User.query.filter_by(email="customer@smartcourier.pk").first()
-        assert user is not None
-        user.set_password("CustomerPass@1234")
-        from app.extensions import db
-        db.session.commit()
-
-    login_res = client.post("/auth/login", data={"email": "customer@smartcourier.pk", "password": "CustomerPass@1234"}, follow_redirects=True)
+    client.post("/auth/logout", follow_redirects=True)
+    login_res = client.post("/auth/login", data={"email": "customer@smartcourier.pk", "password": "AdminPass@1234"}, follow_redirects=True)
     assert login_res.status_code == 200
 
     resp = client.get("/")

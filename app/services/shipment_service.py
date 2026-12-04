@@ -1,7 +1,9 @@
-from datetime import datetime, timedelta
+import secrets
+from datetime import date, datetime, timedelta
+from werkzeug.security import generate_password_hash
 from app.extensions import db
 from app.models.auth import User
-from app.models.catalog import Customer
+from app.models.catalog import Customer, ServiceType
 from app.models.shipments import (
     Shipment,
     ShipmentItem,
@@ -12,6 +14,7 @@ from app.models.shipments import (
 )
 from app.models.dispatch import TrackingEvent
 from app.models.finance import Invoice, InvoiceItem, ShipmentDiscount
+from app.models.support import Notification
 from app.services.pricing_service import PricingService
 from app.services.audit_service import log_audit
 from app.utils.helpers import generate_tracking_number, generate_invoice_number
@@ -45,6 +48,36 @@ class ShipmentService:
         "RETURNED_TO_SENDER": "Parcel has been returned to sender.",
     }
 
+    STATUS_MESSAGES_UR = {
+        "BOOKED": "Aap ki shipment register ho gayi hai.",
+        "PICKUP_ASSIGNED": "Parcel uthane ke liye rider assign ho gaya hai.",
+        "PICKED_UP": "Parcel bhejne wale se utha liya gaya hai.",
+        "AT_ORIGIN_HUB": "Parcel origin hub par receive aur scan ho gaya hai.",
+        "IN_TRANSIT": "Parcel hubs ke darmiyan safar mein hai.",
+        "AT_DESTINATION_HUB": "Parcel manzil ke hub par pohanch gaya hai.",
+        "OUT_FOR_DELIVERY": "Parcel delivery ke liye rawana ho gaya hai.",
+        "DELIVERED": "Parcel pohanch gaya hai.",
+        "DELIVERY_FAILED": "Delivery nahi ho saki, dobara koshish ki jayegi.",
+        "CANCELLED": "Shipment cancel kar di gayi hai.",
+        "RETURN_INITIATED": "Parcel wapas bhejne ka amal shuru ho gaya hai.",
+        "RETURNED_TO_SENDER": "Parcel bhejne wale ko wapas kar diya gaya hai.",
+    }
+
+    STATUS_MESSAGES_UR_SCRIPT = {
+        "BOOKED": "آپ کی شپمنٹ رجسٹر ہو گئی ہے۔",
+        "PICKUP_ASSIGNED": "پارسل اٹھانے کے لیے رائڈر مقرر کر دیا گیا ہے۔",
+        "PICKED_UP": "پارسل بھیجنے والے سے وصول کر لیا گیا ہے۔",
+        "AT_ORIGIN_HUB": "پارسل اوریجن ہب پر موصول اور اسکین ہو گیا ہے۔",
+        "IN_TRANSIT": "پارسل ہبز کے درمیان سفر میں ہے۔",
+        "AT_DESTINATION_HUB": "پارسل منزل کے ہب پر پہنچ گیا ہے۔",
+        "OUT_FOR_DELIVERY": "پارسل ڈیلیوری کے لیے روانہ ہو گیا ہے۔",
+        "DELIVERED": "پارسل کامیابی سے پہنچا دیا گیا ہے۔",
+        "DELIVERY_FAILED": "ڈیلیوری ممکن نہ ہو سکی، دوبارہ کوشش کی جائے گی۔",
+        "CANCELLED": "شپمنٹ منسوخ کر دی گئی ہے۔",
+        "RETURN_INITIATED": "پارسل واپسی کا عمل شروع کر دیا گیا ہے۔",
+        "RETURNED_TO_SENDER": "پارسل بھیجنے والے کو واپس کر دیا گیا ہے۔",
+    }
+
     @staticmethod
     def book_shipment(
         customer_id: int,
@@ -62,6 +95,8 @@ class ShipmentService:
         discount_code: str = None,
         schedule_pickup: bool = False,
         pickup_notes: str = None,
+        preferred_slot: str = "ANYTIME",
+        slot_note: str = None,
     ) -> Shipment:
         """
         Atomically book a new shipment, snapshotting addresses, pricing quote,
@@ -106,6 +141,11 @@ class ShipmentService:
         )
 
         tracking_num = generate_tracking_number()
+        svc_obj = db.session.get(ServiceType, service_type_id)
+        target_days = svc_obj.target_days if svc_obj and svc_obj.target_days else 2
+        clean_slot = (preferred_slot or "ANYTIME").strip().upper()
+        if clean_slot not in ("MORNING", "AFTERNOON", "EVENING", "ANYTIME"):
+            clean_slot = "ANYTIME"
 
         # 1. Create Shipment
         shipment = Shipment(
@@ -122,6 +162,9 @@ class ShipmentService:
             booked_at=datetime.utcnow(),
             shipment_status="BOOKED",
             total_charge_paisa=quote["total_paisa"],
+            promised_delivery_date=date.today() + timedelta(days=target_days),
+            preferred_slot=clean_slot,
+            slot_note=(slot_note or "").strip()[:120] or None,
             created_by=actor_user_id,
         )
         db.session.add(shipment)
@@ -148,6 +191,8 @@ class ShipmentService:
             line1=sender_data["line1"],
             city=sender_data["city"],
             postal_code=sender_data.get("postal_code"),
+            landmark=(sender_data.get("landmark") or "").strip()[:150] or None,
+            call_before_arrival=bool(sender_data.get("call_before_arrival", True)),
             zone_id=sender_data["zone_id"],
             created_by=actor_user_id,
         )
@@ -159,6 +204,8 @@ class ShipmentService:
             line1=recipient_data["line1"],
             city=recipient_data["city"],
             postal_code=recipient_data.get("postal_code"),
+            landmark=(recipient_data.get("landmark") or "").strip()[:150] or None,
+            call_before_arrival=bool(recipient_data.get("call_before_arrival", True)),
             zone_id=recipient_data["zone_id"],
             created_by=actor_user_id,
         )
@@ -174,6 +221,7 @@ class ShipmentService:
             quoted_rule_id=quote["rule_id"],
             base_fee_paisa=quote["base_fee_paisa"],
             packaging_fee_paisa=quote["packaging_fee_paisa"],
+            surcharge_paisa=quote.get("surcharge_paisa", 0),
             discount_paisa=quote["discount_paisa"],
             tax_paisa=quote["tax_paisa"],
             total_paisa=quote["total_paisa"],
@@ -210,6 +258,7 @@ class ShipmentService:
             status_history_id=history.id,
             event_code="BOOKED",
             public_message=ShipmentService.STATUS_MESSAGES["BOOKED"],
+            public_message_ur=ShipmentService.STATUS_MESSAGES_UR.get("BOOKED"),
             occurred_at=datetime.utcnow(),
             actor_user_id=actor_user_id,
             visible_to_customer=True,
@@ -231,11 +280,13 @@ class ShipmentService:
             db.session.add(pickup_req)
 
         # 8. Create Billing Invoice
+        surcharge_paisa = quote.get("surcharge_paisa", 0)
+        base_pkg_subtotal = quote["base_fee_paisa"] + quote["packaging_fee_paisa"]
         invoice = Invoice(
             shipment_id=shipment.id,
             customer_id=customer_id,
             invoice_number=generate_invoice_number(),
-            subtotal_paisa=quote["base_fee_paisa"] + quote["packaging_fee_paisa"],
+            subtotal_paisa=base_pkg_subtotal + surcharge_paisa,
             discount_paisa=quote["discount_paisa"],
             tax_paisa=quote["tax_paisa"],
             total_paisa=quote["total_paisa"],
@@ -254,11 +305,23 @@ class ShipmentService:
             shipment_service_id=quote_snapshot.id,
             description=f"Freight charge ({tracking_num})",
             quantity=1,
-            unit_price_paisa=invoice.subtotal_paisa,
-            line_total_paisa=invoice.subtotal_paisa,
+            unit_price_paisa=base_pkg_subtotal,
+            line_total_paisa=base_pkg_subtotal,
             created_by=actor_user_id,
         )
         db.session.add(inv_item)
+        if surcharge_paisa > 0:
+            db.session.add(
+                InvoiceItem(
+                    invoice_id=invoice.id,
+                    shipment_service_id=quote_snapshot.id,
+                    description=quote.get("surcharge_name") or "Eid / Seasonal rush surcharge",
+                    quantity=1,
+                    unit_price_paisa=surcharge_paisa,
+                    line_total_paisa=surcharge_paisa,
+                    created_by=actor_user_id,
+                )
+            )
 
         log_audit(
             action="CREATE",
@@ -309,11 +372,13 @@ class ShipmentService:
 
         # Public tracking event
         msg = ShipmentService.STATUS_MESSAGES.get(target_status, f"Shipment status is now {target_status}.")
+        msg_ur = ShipmentService.STATUS_MESSAGES_UR.get(target_status)
         tracking_event = TrackingEvent(
             shipment_id=shipment.id,
             status_history_id=history.id,
             event_code=target_status,
             public_message=msg,
+            public_message_ur=msg_ur,
             occurred_at=datetime.utcnow(),
             hub_id=hub_id or shipment.current_hub_id,
             actor_user_id=actor_user_id,
@@ -321,6 +386,30 @@ class ShipmentService:
             created_by=actor_user_id,
         )
         db.session.add(tracking_event)
+
+        # Generate 4-digit delivery OTP when shipment goes OUT_FOR_DELIVERY
+        if target_status == "OUT_FOR_DELIVERY":
+            otp_plain = f"{secrets.randbelow(10000):04d}"
+            shipment.delivery_otp_hash = generate_password_hash(otp_plain)
+            shipment.otp_expires_at = datetime.utcnow() + timedelta(days=2)
+            shipment.otp_attempts = 0
+            recip = shipment.recipient_address
+            recip_phone = recip.phone if recip else (shipment.customer.phone if shipment.customer else "03000000000")
+            db.session.add(
+                Notification(
+                    user_id=shipment.customer.user_id if shipment.customer else None,
+                    customer_id=shipment.customer_id,
+                    shipment_id=shipment.id,
+                    channel="SMS",
+                    recipient=recip_phone,
+                    subject=f"Delivery OTP for {shipment.tracking_number}",
+                    body=f"Your Smart Courier delivery OTP for {shipment.tracking_number} is {otp_plain}. Share only with the driver at doorstep.",
+                    delivery_status="SENT",
+                    created_for_event_at=datetime.utcnow(),
+                    sent_at=datetime.utcnow(),
+                    created_by=actor_user_id,
+                )
+            )
 
         log_audit(
             action="UPDATE_STATUS",

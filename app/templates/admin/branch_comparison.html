@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Branch Comparison{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Branch Comparison</h1>
+    <p>Side-by-side operational volume, delivery success rate, late parcels, and paid revenue per branch.</p>
+  </div>
+  <a href="{{ url_for('admin.branches') }}" class="btn btn-outline-secondary">Branches &amp; Hubs</a>
+</div>
+
+<section class="panel">
+  <div class="table-responsive">
+    <table class="table table-clean mb-0">
+      <thead><tr><th>Branch</th><th>Shipments</th><th style="width:200px">Volume</th><th>Success Rate</th><th>Late Parcels</th><th>Avg Days</th><th class="text-end">Paid Revenue</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="fw-semibold">{{ r.branch.name }} <div class="small text-muted">{{ r.branch.code }} &middot; {{ r.branch.city }}</div></td>
+          <td class="fw-bold">{{ r.total }}</td>
+          <td>
+            <div style="background:#eef3ff;border-radius:6px;height:10px;overflow:hidden;">
+              <div style="background:#1259d9;height:100%;width:{{ (r.total * 100 / max_total)|round(1) }}%;"></div>
+            </div>
+          </td>
+          <td><span class="badge bg-{{ 'success' if r.success_pct >= 80 else ('warning text-dark' if r.success_pct >= 50 else 'secondary') }}">{{ r.success_pct }}%</span></td>
+          <td><span class="badge bg-{{ 'danger' if r.late > 0 else 'light text-dark border' }}">{{ r.late }}</span></td>
+          <td class="small">{{ r.avg_days }} d</td>
+          <td class="text-end fw-semibold">{{ paisa_to_pkr(r.revenue_paisa) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-center text-muted py-4">No branches found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

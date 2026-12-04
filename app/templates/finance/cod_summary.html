@@ -6,7 +6,12 @@
         <h2 class="h3 mb-0">Cash on Delivery Reconciliation</h2>
         <p class="text-muted mb-0">Track collected parcel values from consignees and process remittances to merchants.</p>
     </div>
-    <a href="{{ url_for('finance.invoices') }}" class="btn btn-outline-secondary"><i class="bi bi-receipt me-1"></i>Back to Invoices</a>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('finance.handovers') }}" class="btn btn-outline-primary"><i class="bi bi-bank me-1"></i>COD Deposits</a>
+        <a href="{{ url_for('finance.receive_cash') }}" class="btn btn-primary"><i class="bi bi-cash-coin me-1"></i>Receive Cash</a>
+        <a href="{{ url_for('finance.cod_reconciliation') }}" class="btn btn-outline-secondary">Daily Reconciliation</a>
+        <a href="{{ url_for('finance.invoices') }}" class="btn btn-outline-secondary"><i class="bi bi-receipt me-1"></i>Invoices</a>
+    </div>
 </div>
 
 <div class="row g-3 mb-4">
@@ -30,6 +35,7 @@
                         <th>Collected Amount</th>
                         <th>Remitted Amount</th>
                         <th>Balance Pending</th>
+                        <th>Deposit</th>
                         <th>Status</th>
                         <th class="text-end">Action</th>
                     </tr>
@@ -43,12 +49,17 @@
                         <td class="fw-bold text-success">{{ paisa_to_pkr(c.amount_paisa) }}</td>
                         <td class="text-primary">{{ paisa_to_pkr(c.total_remitted_paisa) }}</td>
                         <td class="text-danger fw-semibold">{{ paisa_to_pkr(c.pending_remittance_paisa) }}</td>
+                        <td class="small">
+                            {% if c.latest_handover %}
+                            <a href="{{ url_for('finance.handover_detail', handover_id=c.latest_handover.id) }}" class="font-monospace">{{ c.latest_handover.handover_number }}</a>
+                            {% else %}—{% endif %}
+                        </td>
                         <td>
-                            <span class="badge bg-{{ 'success' if c.collection_status == 'REMITTED' else ('info text-dark' if c.collection_status == 'HANDED_OVER' else 'warning text-dark') }}">{{ c.collection_status.replace('_', ' ') }}</span>
+                            <span class="badge bg-{{ 'success' if c.collection_status == 'REMITTED' else ('info text-dark' if c.collection_status in ('HANDED_OVER', 'SUBMITTED') else 'warning text-dark') }}">{{ c.collection_status.replace('_', ' ') }}</span>
                             {% if c.collection_status == 'HANDED_OVER' %}<div class="small text-muted">Cash received from driver</div>{% endif %}
                         </td>
                         <td class="text-end">
-                            {% if c.pending_remittance_paisa > 0 %}
+                            {% if c.collection_status == 'HANDED_OVER' and c.pending_remittance_paisa > 0 %}
                                 <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#remitModal{{ c.id }}">
                                     <i class="bi bi-send me-1"></i>Remit
                                 </button>
@@ -90,7 +101,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="8" class="text-center py-4 text-muted">No COD collections recorded.</td>
+                        <td colspan="9" class="text-center py-4 text-muted">No COD collections recorded.</td>
                     </tr>
                     {% endfor %}
                 </tbody>

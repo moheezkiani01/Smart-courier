@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Pay COD Online{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Pay COD Online to Finance</h1>
+    <p>Tick the collections you are depositing, attach your bank/wallet receipt, and select a Finance Officer in your branch.</p>
+  </div>
+  <a href="{{ url_for('drivers.cash') }}" class="btn btn-outline-secondary">Back to Cash in Hand</a>
+</div>
+
+{% if not outstanding %}
+<div class="panel text-center py-5">
+  <p class="text-muted mb-3">You have no outstanding COD collections to deposit right now.</p>
+  <a href="{{ url_for('drivers.cash') }}" class="btn btn-primary">Return to Cash in Hand</a>
+</div>
+{% else %}
+<form method="POST" enctype="multipart/form-data">
+  {{ form.hidden_tag() }}
+  <div class="row g-4">
+    <div class="col-lg-7">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>1. Select collections to deposit</h2>
+          <span class="badge bg-primary" id="selected-total-badge">Total: Rs. 0.00</span>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-clean mb-0">
+            <thead><tr><th style="width:40px">Pick</th><th>Tracking #</th><th>Collected On</th><th class="text-end">Amount</th></tr></thead>
+            <tbody>
+              {% for c in outstanding %}
+              <tr>
+                <td>
+                  <input type="checkbox" name="collection_ids" value="{{ c.id }}"
+                         class="form-check-input cod-pick" data-paisa="{{ c.amount_paisa }}"
+                         {% if c.id in selected_ids %}checked{% endif %}>
+                </td>
+                <td class="fw-semibold">{{ c.shipment.tracking_number }}</td>
+                <td class="small text-muted">{{ format_datetime(c.collected_at) }}</td>
+                <td class="text-end fw-bold">{{ paisa_to_pkr(c.amount_paisa) }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+    <div class="col-lg-5">
+      <section class="panel">
+        <div class="panel-head"><h2>2. Transfer &amp; receipt details</h2></div>
+        <div class="mb-3">
+          {{ form.channel.label(class="form-label fw-semibold small") }}
+          {{ form.channel(class="form-select") }}
+          {% for e in form.channel.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="mb-3">
+          {{ form.reference_code.label(class="form-label fw-semibold small") }}
+          {{ form.reference_code(class="form-control", placeholder="e.g. JC26120400789") }}
+          {% for e in form.reference_code.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="mb-3">
+          {{ form.transferred_at.label(class="form-label fw-semibold small") }}
+          {{ form.transferred_at(class="form-control", type="datetime-local") }}
+          {% for e in form.transferred_at.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="mb-3">
+          {{ form.pay_to_employee_id.label(class="form-label fw-semibold small") }}
+          {{ form.pay_to_employee_id(class="form-select") }}
+          {% for e in form.pay_to_employee_id.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="mb-3">
+          {{ form.sender_note.label(class="form-label fw-semibold small") }}
+          {{ form.sender_note(class="form-control", placeholder="Account title or last 4 digits") }}
+          {% for e in form.sender_note.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="mb-3">
+          {{ form.receipt.label(class="form-label fw-semibold small") }}
+          {{ form.receipt(class="form-control", accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf") }}
+          {% for e in form.receipt.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="d-grid gap-2">
+          {{ form.submit(class="btn btn-primary") }}
+          <a href="{{ url_for('drivers.cash') }}" class="btn btn-outline-secondary">Cancel</a>
+        </div>
+      </section>
+    </div>
+  </div>
+</form>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var checks = document.querySelectorAll('.cod-pick');
+  var badge = document.getElementById('selected-total-badge');
+  function updateTotal() {
+    var total = 0;
+    checks.forEach(function (c) { if (c.checked) total += parseInt(c.dataset.paisa || '0', 10); });
+    var pkr = (total / 100).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (badge) badge.textContent = 'Total: Rs. ' + pkr;
+  }
+  checks.forEach(function (c) { c.addEventListener('change', updateTotal); });
+  updateTotal();
+});
+</script>
+{% endif %}
+{% endblock %}

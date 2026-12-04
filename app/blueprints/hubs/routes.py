@@ -5,26 +5,24 @@ from app.blueprints.hubs import hubs_bp
 from app.security.rbac import roles_required
 from app.security.scope import my_branch_ids, scope_by_branch, require_branch, require_any_branch
 from app.models.dispatch import ShipmentScan, HubTransfer
-from app.models.organization import Hub
+from app.models.organization import Hub, Employee
 from app.models.shipments import Shipment
 from app.forms.dispatch_forms import HubScanForm, HubTransferForm
 from app.services.hub_service import HubService
+
 
 @hubs_bp.route("/scans", methods=["GET", "POST"])
 @login_required
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "HUB_OPERATOR", "DISPATCHER")
 def scans():
-    """Retired optional endpoint.
-
-    Hub scan operations are consolidated into parcel tracking and status progression.
-    Authorized staff are gracefully redirected to the active shipments module with an informative alert.
-    """
+    """Retired optional endpoint preserved for backward-compatible graceful redirects."""
     if request.method == "POST":
         flash("Direct barcode scan submission is retired. Use shipment workflows or transfers.", "warning")
         return redirect(url_for("shipments.index")), 303
 
     flash("Hub Scans has been consolidated into parcel tracking & dispatch.", "info")
     return redirect(url_for("shipments.index"))
+
 
 @hubs_bp.route("/transfers", methods=["GET", "POST"])
 @login_required
@@ -34,7 +32,7 @@ def transfers():
     eligible_shipments = scope_by_branch(
         Shipment.query.filter(
             Shipment.shipment_status.in_(["AT_ORIGIN_HUB", "AT_DESTINATION_HUB"]),
-            Shipment.is_deleted == False
+            Shipment.is_deleted == False,
         ),
         Shipment.origin_branch_id,
         Shipment.destination_branch_id,
@@ -83,6 +81,7 @@ def transfers():
     recent_transfers = transfer_q.order_by(HubTransfer.departed_at.desc()).limit(30).all()
     return render_template("hubs/transfers.html", form=form, transfers=recent_transfers)
 
+
 @hubs_bp.route("/transfers/<int:transfer_id>/receive", methods=["POST"])
 @login_required
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "HUB_OPERATOR")
@@ -105,3 +104,85 @@ def receive_transfer(transfer_id):
         db.session.rollback()
         flash(f"Error receiving transfer: {str(e)}", "danger")
     return redirect(url_for("hubs.transfers"))
+
+
+@hubs_bp.route("/quick-scan", methods=["GET", "POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "HUB_OPERATOR", "DISPATCHER")
+def quick_scan():
+    """Fast autofocus hub barcode scan box with wrong-hub destination warning."""
+    branch_hubs = scope_by_branch(Hub.query.filter_by(is_deleted=False), Hub.branch_id).all()
+    warning_msg = None
+    last_tracking = request.args.get("last", "").strip().upper()
+    selected_hub_id = request.form.get("hub_id", type=int) or (branch_hubs[0].id if branch_hubs else None)
+    selected_scan = request.form.get("scan_code", "INBOUND").strip().upper()
+
+    if request.method == "POST":
+        tracking_no = (request.form.get("tracking_number") or "").strip().upper()
+        hub_id = request.form.get("hub_id", type=int)
+        force_scan = request.form.get("confirm_wrong_hub") == "1"
+        hub = db.session.get(Hub, hub_id) if hub_id else None
+
+        if not tracking_no or not hub:
+            flash("Enter a tracking number and select a valid hub.", "danger")
+            return redirect(url_for("hubs.quick_scan"))
+
+        require_branch(hub.branch_id)
+        sh = Shipment.query.filter_by(tracking_number=tracking_no, is_deleted=False).first()
+        if not sh:
+            flash(f"Parcel '{tracking_no}' not found.", "danger")
+            return redirect(url_for("hubs.quick_scan"))
+
+        if not force_scan and sh.destination_branch_id and sh.destination_branch_id != hub.branch_id and selected_scan == "DESTINATION_ARRIVAL":
+            warning_msg = (
+                f"Wrong-hub warning: parcel {sh.tracking_number} is bound for {sh.destination_branch.city if sh.destination_branch else 'another branch'}, "
+                f"not {hub.branch.city if hub.branch else hub.name}. Tick override below if intentional."
+            )
+            recent_scans = ShipmentScan.query.filter_by(hub_id=hub.id, is_deleted=False).order_by(ShipmentScan.scanned_at.desc()).limit(15).all()
+            return render_template(
+                "hubs/quick_scan.html",
+                hubs=branch_hubs,
+                selected_hub_id=hub.id,
+                selected_scan=selected_scan,
+                pending_tracking=tracking_no,
+                warning_msg=warning_msg,
+                recent_scans=recent_scans,
+            )
+
+        emp_id = current_user.employee.id if hasattr(current_user, "employee") and current_user.employee else None
+        if not emp_id:
+            emp = Employee.query.filter_by(is_deleted=False).first()
+            emp_id = emp.id if emp else 1
+        try:
+            HubService.record_scan(
+                shipment_id=sh.id,
+                hub_id=hub.id,
+                employee_id=emp_id,
+                scan_code=selected_scan,
+                actor_user_id=current_user.id,
+                notes="Fast hub scan",
+            )
+            flash(f"Scanned {sh.tracking_number} ({selected_scan}) at {hub.name}.", "success")
+            return redirect(url_for("hubs.quick_scan", last=sh.tracking_number))
+        except Exception as e:
+            db.session.rollback()
+            flash(f"Scan error: {str(e)}", "danger")
+
+    hub_ids = [h.id for h in branch_hubs]
+    recent_scans = (
+        ShipmentScan.query.filter(ShipmentScan.hub_id.in_(hub_ids), ShipmentScan.is_deleted == False)
+        .order_by(ShipmentScan.scanned_at.desc())
+        .limit(15)
+        .all()
+        if hub_ids
+        else []
+    )
+    return render_template(
+        "hubs/quick_scan.html",
+        hubs=branch_hubs,
+        selected_hub_id=selected_hub_id,
+        selected_scan=selected_scan,
+        last_tracking=last_tracking,
+        warning_msg=warning_msg,
+        recent_scans=recent_scans,
+    )

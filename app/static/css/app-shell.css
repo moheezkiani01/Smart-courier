@@ -62,3 +62,13 @@ a.kpi:hover{border-color:#b9cdf5}
 .panel-head h2{font-size:1rem;font-weight:700;margin:0}
 .table-clean thead th{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-bottom:1px solid var(--line);font-weight:600}
 .table-clean td{vertical-align:middle;padding:.65rem .5rem}
+
+/* ---- Role-aware "Today" strip ---- */
+.today{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:16px}
+.today-head{display:flex;justify-content:space-between;margin-bottom:10px;color:var(--muted);font-size:.85rem}
+.today-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.today-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;text-decoration:none;color:var(--ink);background:#fafbfe}
+.today-item:hover{border-color:#b9cdf5;color:var(--ink)}
+.today-item b{font-size:1.25rem;min-width:28px}
+.today-item.ok b{color:var(--ok)}.today-item.warn b{color:var(--warn)}.today-item.bad b{color:var(--bad)}
+.today-empty{font-size:.88rem;color:var(--muted)}

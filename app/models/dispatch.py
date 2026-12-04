@@ -88,6 +88,7 @@ class TrackingEvent(AuditMixin, db.Model):
     status_history_id = db.Column(db.Integer, db.ForeignKey("shipment_status_history.id", ondelete="SET NULL"), nullable=True)
     event_code = db.Column(db.String(50), nullable=False)
     public_message = db.Column(db.String(255), nullable=False)
+    public_message_ur = db.Column(db.String(255), nullable=True)
     occurred_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     hub_id = db.Column(db.Integer, db.ForeignKey("hubs.id", ondelete="SET NULL"), nullable=True)
     actor_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -129,6 +130,7 @@ class DeliveryProof(AuditMixin, db.Model):
     received_by_name = db.Column(db.String(150), nullable=False)
     signed_filename = db.Column(db.String(255), nullable=True)
     photo_filename = db.Column(db.String(255), nullable=True)
+    cnic_last4 = db.Column(db.String(4), nullable=True)
     delivered_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
     shipment = db.relationship("Shipment", foreign_keys=[shipment_id], back_populates="delivery_proof")

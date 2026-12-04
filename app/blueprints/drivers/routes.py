@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, date
 from flask import render_template, redirect, url_for, flash, request, abort
 from flask_login import login_required, current_user
 from app.extensions import db
@@ -7,9 +7,11 @@ from app.security.rbac import roles_required
 from app.models.dispatch import Driver, Route, RouteStop, DeliveryAttempt
 from app.models.shipments import Shipment
 from app.forms.dispatch_forms import DeliveryAttemptForm, DeliveryProofForm
+from app.forms.finance_forms import OnlineHandoverForm
 from app.services.dispatch_service import DispatchService
-from app.models.finance import CodCollection
+from app.models.finance import CodCollection, CodHandover
 from app.services.finance_service import FinanceService
+from app.services.cod_handover_service import CodHandoverService, branch_finance_officers
 from app.utils.helpers import paisa_to_pkr
 
 @drivers_bp.route("/my-runs", methods=["GET"])
@@ -158,12 +160,50 @@ def record_proof():
         flash("Receiver name is required for proof of delivery.", "danger")
         return redirect(url_for("drivers.my_runs"))
 
+    otp_code = request.form.get("otp_code", "").strip() or None
+    no_phone = request.form.get("no_phone") == "on"
+    cnic_last4 = request.form.get("cnic_last4", "").strip() or None
+
+    photo_file = request.files.get("photo")
+    photo_doc = None
+    photo_name = None
+    if photo_file and getattr(photo_file, "filename", ""):
+        from app.services.cod_handover_service import read_receipt
+        from app.models.shipments import ShipmentDocument
+        try:
+            blob, mime, ext = read_receipt(photo_file)
+            if mime not in ("image/jpeg", "image/png"):
+                raise ValueError("Delivery condition photo must be JPG or PNG.")
+            photo_name = f"delivery_{attempt.shipment_id}{ext}"
+            photo_doc = ShipmentDocument(
+                shipment_id=attempt.shipment_id,
+                uploaded_by_user_id=current_user.id,
+                document_type="DELIVERY_PHOTO",
+                stored_filename=photo_name,
+                original_filename=photo_name,
+                mime_type=mime,
+                file_size=len(blob),
+                document_blob=blob,
+                created_by=current_user.id,
+            )
+        except ValueError as e:
+            flash(str(e), "danger")
+            return redirect(url_for("drivers.my_runs"))
+
     try:
         DispatchService.record_delivery_proof(
             attempt_id=attempt_id,
             received_by_name=received_by,
             actor_user_id=current_user.id,
+            photo_filename=photo_name,
+            cnic_last4=cnic_last4,
+            otp_code=otp_code,
+            no_phone=no_phone,
+            require_otp=True,
         )
+        if photo_doc:
+            db.session.add(photo_doc)
+            db.session.commit()
         flash("Delivery proof confirmed and shipment marked DELIVERED!", "success")
     except Exception as e:
         db.session.rollback()
@@ -171,34 +211,162 @@ def record_proof():
 
     return redirect(url_for("drivers.my_runs"))
 
-@drivers_bp.route("/cod/submit", methods=["POST"])
+@drivers_bp.route("/cod/submit", methods=["GET", "POST"])
 @login_required
 @roles_required("SUPER_ADMIN", "DRIVER")
 def submit_cod():
-    """Driver hands the collected COD cash over to Finance."""
-    try:
-        collection_id = int(request.form.get("collection_id", 0))
-    except (ValueError, TypeError):
-        flash("Invalid COD collection.", "danger")
+    """Legacy one-click COD submit disabled; redirects to online handover flow."""
+    flash("Please deposit collected COD via 'Pay Online' or hand cash to your Finance Officer.", "info")
+    return redirect(url_for("drivers.pay_online"))
+
+
+def _current_driver_or_super():
+    driver = None
+    if hasattr(current_user, "employee") and current_user.employee and current_user.employee.driver_profile:
+        driver = current_user.employee.driver_profile
+    if not driver and current_user.has_role("SUPER_ADMIN"):
+        driver = Driver.query.filter_by(is_deleted=False).first()
+    return driver
+
+
+@drivers_bp.route("/cash", methods=["GET"])
+@login_required
+@roles_required("SUPER_ADMIN", "DRIVER")
+def cash():
+    driver = _current_driver_or_super()
+    if not driver:
+        flash("No active driver profile associated with your user.", "warning")
         return redirect(url_for("drivers.my_runs"))
 
-    collection = db.session.get(CodCollection, collection_id)
-    if not collection or collection.is_deleted:
-        flash("COD collection not found.", "danger")
+    collections = (
+        CodCollection.query.filter_by(collected_by_driver_id=driver.id, is_deleted=False)
+        .order_by(CodCollection.collected_at.desc())
+        .all()
+    )
+    outstanding = [c for c in collections if c.collection_status == "COLLECTED"]
+    submitted = [c for c in collections if c.collection_status == "SUBMITTED"]
+    handovers = (
+        CodHandover.query.filter_by(driver_id=driver.id, is_deleted=False)
+        .order_by(CodHandover.submitted_at.desc())
+        .all()
+    )
+
+    in_hand_paisa = sum(c.amount_paisa for c in outstanding)
+    pending_paisa = sum(c.amount_paisa for c in submitted)
+    today = date.today()
+    deposited_today_paisa = sum(
+        h.received_amount_paisa or h.total_paisa
+        for h in handovers
+        if h.handover_status == "APPROVED" and h.decided_at and h.decided_at.date() == today
+    )
+
+    oldest_hours = None
+    if outstanding:
+        oldest_dt = min(c.collected_at for c in outstanding if c.collected_at)
+        oldest_hours = int((datetime.utcnow() - oldest_dt).total_seconds() // 3600)
+
+    return render_template(
+        "drivers/cash.html",
+        driver=driver,
+        outstanding=outstanding,
+        handovers=handovers,
+        in_hand_paisa=in_hand_paisa,
+        pending_paisa=pending_paisa,
+        deposited_today_paisa=deposited_today_paisa,
+        oldest_hours=oldest_hours,
+    )
+
+
+@drivers_bp.route("/cash/pay-online", methods=["GET", "POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "DRIVER")
+def pay_online():
+    driver = _current_driver_or_super()
+    if not driver:
+        flash("No active driver profile associated with your user.", "warning")
         return redirect(url_for("drivers.my_runs"))
 
-    # A driver may only submit cash that they collected themselves
+    outstanding = (
+        CodCollection.query.filter_by(
+            collected_by_driver_id=driver.id, collection_status="COLLECTED", is_deleted=False
+        )
+        .order_by(CodCollection.collected_at.asc())
+        .all()
+    )
+    branch_id = driver.employee.primary_branch_id if driver.employee else None
+    officers = branch_finance_officers(branch_id)
+
+    form = OnlineHandoverForm()
+    form.pay_to_employee_id.choices = [(o.id, f"{o.user.full_name} ({o.employee_no})") for o in officers]
+    if request.method == "GET" and not form.transferred_at.data:
+        form.transferred_at.data = datetime.utcnow().replace(second=0, microsecond=0)
+
+    selected_ids = {c.id for c in outstanding}
+    if request.method == "POST":
+        raw_ids = request.form.getlist("collection_ids")
+        try:
+            selected_ids = {int(x) for x in raw_ids}
+        except (ValueError, TypeError):
+            selected_ids = set()
+
+        if form.validate_on_submit():
+            try:
+                handover = CodHandoverService.submit_online(
+                    driver=driver,
+                    ids=list(selected_ids),
+                    channel=form.channel.data,
+                    reference_code=form.reference_code.data,
+                    transferred_at=form.transferred_at.data,
+                    sender_note=form.sender_note.data,
+                    pay_to_employee_id=form.pay_to_employee_id.data,
+                    receipt_file=form.receipt.data,
+                    actor_user_id=current_user.id,
+                )
+                officer_name = handover.pay_to.user.full_name if handover.pay_to and handover.pay_to.user else "Finance"
+                flash(f"Deposit {handover.handover_number} sent to {officer_name} for approval.", "success")
+                return redirect(url_for("drivers.handover_detail", handover_id=handover.id))
+            except (ValueError, PermissionError) as e:
+                db.session.rollback()
+                flash(str(e), "danger")
+        elif not officers:
+            flash("No active Finance Officer is assigned to your branch.", "danger")
+
+    return render_template(
+        "drivers/pay_online.html",
+        driver=driver,
+        form=form,
+        outstanding=outstanding,
+        selected_ids=selected_ids,
+        officers=officers,
+    )
+
+
+@drivers_bp.route("/cash/handovers/<int:handover_id>", methods=["GET"])
+@login_required
+@roles_required("SUPER_ADMIN", "DRIVER")
+def handover_detail(handover_id):
+    handover = CodHandover.query.filter_by(id=handover_id, is_deleted=False).first_or_404()
     if current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
-        actual_driver = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee) else None
-        if not actual_driver or actual_driver.id != collection.collected_by_driver_id:
-            flash("Unauthorized: You may only submit cash that you collected.", "danger")
+        driver = _current_driver_or_super()
+        if not driver or handover.driver_id != driver.id:
             abort(403)
+    return render_template("drivers/handover_detail.html", handover=handover)
 
+
+@drivers_bp.route("/cash/handovers/<int:handover_id>/cancel", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "DRIVER")
+def cancel_handover(handover_id):
+    handover = CodHandover.query.filter_by(id=handover_id, is_deleted=False).first_or_404()
+    driver = _current_driver_or_super()
+    if current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
+        if not driver or handover.driver_id != driver.id:
+            abort(403)
+    target_driver = handover.driver if current_user.has_role("SUPER_ADMIN") else driver
     try:
-        FinanceService.handover_cod(collection_id=collection_id, actor_user_id=current_user.id)
-        flash(f"{paisa_to_pkr(collection.amount_paisa)} submitted to Finance.", "success")
+        CodHandoverService.cancel(handover_id=handover.id, driver=target_driver, actor_user_id=current_user.id)
+        flash("Pending deposit cancelled and collections returned to Cash in Hand.", "info")
     except ValueError as e:
         db.session.rollback()
         flash(str(e), "danger")
-
-    return redirect(url_for("drivers.my_runs"))
+    return redirect(url_for("drivers.cash"))

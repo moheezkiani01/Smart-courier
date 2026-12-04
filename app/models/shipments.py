@@ -28,6 +28,15 @@ class Shipment(AuditMixin, db.Model):
     booked_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     shipment_status = db.Column(db.String(40), default="BOOKED", nullable=False, index=True)
     total_charge_paisa = db.Column(db.Integer, default=0, nullable=False)
+    promised_delivery_date = db.Column(db.Date, nullable=True)
+    preferred_slot = db.Column(db.String(20), default="ANYTIME", server_default="ANYTIME", nullable=False)
+    slot_note = db.Column(db.String(120), nullable=True)
+    delivery_otp_hash = db.Column(db.String(255), nullable=True)
+    otp_expires_at = db.Column(db.DateTime, nullable=True)
+    otp_attempts = db.Column(db.Integer, default=0, server_default="0", nullable=False)
+    reschedule_slot = db.Column(db.String(20), nullable=True)
+    reschedule_note = db.Column(db.String(120), nullable=True)
+    reschedule_status = db.Column(db.String(20), nullable=True)
 
     # Relationships
     customer = db.relationship("Customer", foreign_keys=[customer_id], back_populates="shipments")
@@ -107,6 +116,8 @@ class ShipmentAddress(AuditMixin, db.Model):
     line1 = db.Column(db.String(255), nullable=False)
     city = db.Column(db.String(100), nullable=False)
     postal_code = db.Column(db.String(20), nullable=True)
+    landmark = db.Column(db.String(150), nullable=True)
+    call_before_arrival = db.Column(db.Boolean, default=True, server_default=db.true(), nullable=False)
     zone_id = db.Column(db.Integer, db.ForeignKey("service_zones.id", ondelete="RESTRICT"), nullable=False)
 
     shipment = db.relationship("Shipment", foreign_keys=[shipment_id], back_populates="addresses")
@@ -131,6 +142,7 @@ class ShipmentService(AuditMixin, db.Model):
 
     base_fee_paisa = db.Column(db.Integer, nullable=False)
     packaging_fee_paisa = db.Column(db.Integer, default=0, nullable=False)
+    surcharge_paisa = db.Column(db.Integer, default=0, server_default="0", nullable=False)
     discount_paisa = db.Column(db.Integer, default=0, nullable=False)
     tax_paisa = db.Column(db.Integer, default=0, nullable=False)
     total_paisa = db.Column(db.Integer, nullable=False)
@@ -153,6 +165,7 @@ class ShipmentDocument(AuditMixin, db.Model):
     original_filename = db.Column(db.String(255), nullable=False)
     mime_type = db.Column(db.String(100), nullable=False)
     file_size = db.Column(db.Integer, nullable=False)
+    document_blob = db.deferred(db.Column(db.LargeBinary, nullable=True))
 
     shipment = db.relationship("Shipment", foreign_keys=[shipment_id], back_populates="documents")
     uploaded_by = db.relationship("User", foreign_keys=[uploaded_by_user_id])

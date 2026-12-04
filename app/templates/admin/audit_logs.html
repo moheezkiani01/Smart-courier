@@ -10,10 +10,15 @@
         <input type="text" name="q" class="form-control" placeholder="Search action or entity..." value="{{ q }}">
         <button type="submit" class="btn btn-outline-primary"><i class="bi bi-search"></i></button>
         {% if q %}
-            <a href="{{ url_for('admin.audit_logs') }}" class="btn btn-outline-secondary">Clear</a>
+            <a href="{{ url_for('admin.audit_logs', category=category) }}" class="btn btn-outline-secondary">Clear</a>
         {% endif %}
     </form>
 </div>
+
+<ul class="nav nav-pills mb-3">
+    <li class="nav-item"><a class="nav-link {{ 'active' if category != 'staff' else '' }}" href="{{ url_for('admin.audit_logs', category='all', q=q) }}">All Logs</a></li>
+    <li class="nav-item"><a class="nav-link {{ 'active' if category == 'staff' else '' }}" href="{{ url_for('admin.audit_logs', category='staff', q=q) }}">Role &amp; Branch Changes</a></li>
+</ul>
 
 <div class="card shadow-sm border-0">
     <div class="card-body p-0">

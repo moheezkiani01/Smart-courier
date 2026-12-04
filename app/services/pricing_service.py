@@ -1,6 +1,6 @@
 from datetime import date
 from app.extensions import db
-from app.models.catalog import RateCard, RateCardRule, PackagingType, ServiceType
+from app.models.catalog import RateCard, RateCardRule, PackagingType, ServiceType, SeasonalSurcharge
 from app.models.organization import ServiceZone
 from app.models.finance import Discount
 
@@ -78,6 +78,29 @@ class PricingService:
             if pkg:
                 packaging_fee_paisa = pkg.fee_paisa
 
+        # 3b. Active Eid / Seasonal surcharge
+        surcharge_paisa = 0
+        surcharge_name = None
+        surcharges = SeasonalSurcharge.query.filter(
+            SeasonalSurcharge.is_deleted == False,
+            SeasonalSurcharge.is_active == True,
+            SeasonalSurcharge.valid_from <= query_date,
+            SeasonalSurcharge.valid_until >= query_date,
+        ).all()
+        matched_surcharges = [
+            s for s in surcharges
+            if s.applies_to_service_type_id is None or s.applies_to_service_type_id == service_type_id
+        ]
+        if matched_surcharges:
+            names = []
+            for s in matched_surcharges:
+                if s.surcharge_type == "FIXED":
+                    surcharge_paisa += s.value
+                elif s.surcharge_type == "PERCENTAGE":
+                    surcharge_paisa += (shipping_fee_paisa * s.value) // 10000
+                names.append(s.name)
+            surcharge_name = ", ".join(names)
+
         # 4. Optional discount coupon
         discount_paisa = 0
         discount_obj = None
@@ -92,23 +115,26 @@ class PricingService:
             elif not (discount_obj.valid_from <= query_date <= discount_obj.valid_until):
                 discount_message = f"Coupon '{clean_code}' has expired or is not yet active."
             else:
+                subtotal_before_disc = shipping_fee_paisa + packaging_fee_paisa + surcharge_paisa
                 if discount_obj.discount_type == "FIXED":
-                    discount_paisa = min(shipping_fee_paisa + packaging_fee_paisa, discount_obj.value)
+                    discount_paisa = min(subtotal_before_disc, discount_obj.value)
                 elif discount_obj.discount_type == "PERCENTAGE":
                     # value is in basis points e.g. 1000 = 10%
-                    discount_paisa = ((shipping_fee_paisa + packaging_fee_paisa) * discount_obj.value) // 10000
+                    discount_paisa = (subtotal_before_disc * discount_obj.value) // 10000
                 discount_applied = True
                 discount_message = f"Coupon '{clean_code}' applied successfully!"
 
         # 5. Tax (standard 0 for MVP or configurable)
         tax_paisa = 0
-        total_paisa = max(0, shipping_fee_paisa + packaging_fee_paisa - discount_paisa + tax_paisa)
+        total_paisa = max(0, shipping_fee_paisa + packaging_fee_paisa + surcharge_paisa - discount_paisa + tax_paisa)
 
         return {
             "rate_card_id": rate_card.id,
             "rule_id": rule.id,
             "base_fee_paisa": shipping_fee_paisa,
             "packaging_fee_paisa": packaging_fee_paisa,
+            "surcharge_paisa": surcharge_paisa,
+            "surcharge_name": surcharge_name,
             "discount_paisa": discount_paisa,
             "discount_id": discount_obj.id if (discount_obj and discount_applied) else None,
             "discount_code": discount_code.strip().upper() if (discount_code and isinstance(discount_code, str) and discount_code.strip()) else None,

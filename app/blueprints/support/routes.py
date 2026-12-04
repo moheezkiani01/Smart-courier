@@ -1,11 +1,11 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from flask import render_template, redirect, url_for, flash, request, abort
 from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.support import support_bp
 from app.security.rbac import roles_required
 from app.security.scope import is_super, my_branch_ids, scope_by_branch, scope_customers, require_any_branch
-from app.models.support import SupportTicket, TicketMessage, Notification, AppSetting, CustomerFeedback
+from app.models.support import SupportTicket, TicketMessage, Notification, AppSetting, CustomerFeedback, CannedReply
 from app.models.shipments import Shipment
 from app.models.catalog import Customer
 from app.forms.support_forms import TicketForm, TicketReplyForm
@@ -151,7 +151,41 @@ def ticket_detail(ticket_id):
     if is_customer:
         messages = [m for m in messages if not m.is_internal]
 
-    return render_template("support/ticket_detail.html", ticket=ticket, messages=messages, reply_form=reply_form, is_customer=is_customer)
+    # Priority SLA hours (Urgent 1h, High 4h, Medium 8h, Low 24h)
+    sla_hours_map = {"URGENT": 1, "HIGH": 4, "MEDIUM": 8, "LOW": 24}
+    sla_hours = sla_hours_map.get(ticket.priority, 8)
+    due_at = ticket.opened_at + timedelta(hours=sla_hours)
+    diff_hours = int((due_at - datetime.utcnow()).total_seconds() // 3600)
+    if ticket.ticket_status in ("RESOLVED", "CLOSED"):
+        sla_label, sla_tone = "Closed", "secondary"
+    elif datetime.utcnow() > due_at:
+        over_h = max(1, int((datetime.utcnow() - due_at).total_seconds() // 3600))
+        sla_label, sla_tone = f"Overdue by {over_h} h", "danger"
+    else:
+        sla_label, sla_tone = f"First reply due in {max(1, diff_hours)} h", "success"
+
+    canned_replies = []
+    if not is_customer:
+        canned_replies = CannedReply.query.filter_by(is_active=True, is_deleted=False).order_by(CannedReply.category, CannedReply.title).all()
+
+    shipment_events = []
+    if ticket.shipment:
+        from app.models.dispatch import TrackingEvent
+        shipment_events = TrackingEvent.query.filter_by(
+            shipment_id=ticket.shipment.id, is_deleted=False
+        ).order_by(TrackingEvent.occurred_at.asc()).all()
+
+    return render_template(
+        "support/ticket_detail.html",
+        ticket=ticket,
+        messages=messages,
+        reply_form=reply_form,
+        is_customer=is_customer,
+        sla_label=sla_label,
+        sla_tone=sla_tone,
+        canned_replies=canned_replies,
+        shipment_events=shipment_events,
+    )
 
 @support_bp.route("/tickets/<int:ticket_id>/close", methods=["POST"])
 @login_required
@@ -199,3 +233,53 @@ def feedback_list():
     )
     items = query.order_by(CustomerFeedback.submitted_at.desc()).all()
     return render_template("support/feedback.html", feedbacks=items)
+
+
+@support_bp.route("/canned-replies", methods=["GET", "POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "SUPPORT_AGENT")
+def canned_replies():
+    if request.method == "POST":
+        title = (request.form.get("title") or "").strip()[:100]
+        category = (request.form.get("category") or "GENERAL").strip().upper()[:50]
+        body = (request.form.get("body") or "").strip()
+        if not title or not body:
+            flash("Title and response text are required.", "danger")
+        elif CannedReply.query.filter_by(title=title, is_deleted=False).first():
+            flash("A canned reply with this title already exists.", "danger")
+        else:
+            db.session.add(CannedReply(title=title, category=category, body=body, is_active=True, created_by=current_user.id))
+            db.session.commit()
+            flash(f"Canned reply '{title}' saved.", "success")
+            return redirect(url_for("support.canned_replies"))
+
+    items = CannedReply.query.filter_by(is_deleted=False).order_by(CannedReply.category, CannedReply.title).all()
+    return render_template("support/canned_replies.html", replies=items)
+
+
+@support_bp.route("/canned-replies/<int:reply_id>/edit", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "SUPPORT_AGENT")
+def edit_canned_reply(reply_id):
+    item = CannedReply.query.filter_by(id=reply_id, is_deleted=False).first_or_404()
+    title = (request.form.get("title") or "").strip()[:100]
+    category = (request.form.get("category") or item.category).strip().upper()[:50]
+    body = (request.form.get("body") or "").strip()
+    if title and body:
+        item.title = title
+        item.category = category
+        item.body = body
+        db.session.commit()
+        flash("Canned reply updated.", "success")
+    return redirect(url_for("support.canned_replies"))
+
+
+@support_bp.route("/canned-replies/<int:reply_id>/toggle", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "SUPPORT_AGENT")
+def toggle_canned_reply(reply_id):
+    item = CannedReply.query.filter_by(id=reply_id, is_deleted=False).first_or_404()
+    item.is_active = not item.is_active
+    db.session.commit()
+    flash(f"Canned reply '{item.title}' {'activated' if item.is_active else 'deactivated'}.", "info")
+    return redirect(url_for("support.canned_replies"))

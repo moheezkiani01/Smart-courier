@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Cash in Hand (COD){% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Cash in Hand (COD)</h1>
+    <p>{{ driver.employee.user.full_name }} &middot; Deposit collected COD online for Finance approval, or hand cash in person.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('drivers.my_runs') }}" class="btn btn-outline-secondary"><i class="bi bi-truck me-1"></i>My Runs</a>
+    <a href="{{ url_for('drivers.pay_online') }}" class="btn btn-primary{% if not outstanding %} disabled{% endif %}"><i class="bi bi-bank me-1"></i>Pay Online</a>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi warn">
+    <div class="kpi-top"><span class="kpi-label">In my hand</span><span class="kpi-ico"><i class="bi bi-wallet2"></i></span></div>
+    <div class="kpi-val">{{ paisa_to_pkr(in_hand_paisa) }}</div>
+    <div class="kpi-hint">{{ outstanding|length }} collection(s) to deposit</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-top"><span class="kpi-label">Pending approval</span><span class="kpi-ico"><i class="bi bi-hourglass-split"></i></span></div>
+    <div class="kpi-val">{{ paisa_to_pkr(pending_paisa) }}</div>
+    <div class="kpi-hint">Awaiting Finance confirmation</div>
+  </div>
+  <div class="kpi ok">
+    <div class="kpi-top"><span class="kpi-label">Deposited today</span><span class="kpi-ico"><i class="bi bi-check-circle"></i></span></div>
+    <div class="kpi-val">{{ paisa_to_pkr(deposited_today_paisa) }}</div>
+    <div class="kpi-hint">Approved by Finance today</div>
+  </div>
+  <div class="kpi {{ 'bad' if oldest_hours is not none and oldest_hours >= 24 else 'ok' }}">
+    <div class="kpi-top"><span class="kpi-label">Oldest cash held</span><span class="kpi-ico"><i class="bi bi-clock-history"></i></span></div>
+    <div class="kpi-val">{% if oldest_hours is not none %}{{ oldest_hours }} h{% else %}0 h{% endif %}</div>
+    <div class="kpi-hint">{% if oldest_hours is not none and oldest_hours >= 24 %}Overdue (&gt; 24 hours){% else %}Within 24h limit{% endif %}</div>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Outstanding collections</h2>
+    <div class="d-flex align-items-center gap-3">
+      <span class="small text-muted"><i class="bi bi-info-circle me-1"></i>For cash, hand it to your finance officer (they record it in Receive Cash).</span>
+      {% if outstanding %}
+      <a href="{{ url_for('drivers.pay_online') }}" class="btn btn-sm btn-primary"><i class="bi bi-send me-1"></i>Pay Online</a>
+      {% endif %}
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-clean mb-0">
+      <thead><tr><th>Tracking #</th><th>Recipient</th><th>Collected On</th><th class="text-end">Amount</th></tr></thead>
+      <tbody>
+        {% for c in outstanding %}
+        <tr>
+          <td class="fw-semibold"><a href="{{ url_for('shipments.show', shipment_id=c.shipment_id) }}">{{ c.shipment.tracking_number }}</a></td>
+          <td>{{ c.shipment.recipient_address.person_name if c.shipment.recipient_address else c.shipment.customer.full_name }}</td>
+          <td class="small text-muted">{{ format_datetime(c.collected_at) }}</td>
+          <td class="text-end fw-bold">{{ paisa_to_pkr(c.amount_paisa) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="text-center text-muted py-4">No outstanding COD cash in hand.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>My deposits</h2></div>
+  <div class="table-responsive">
+    <table class="table table-clean mb-0">
+      <thead><tr><th>Deposit #</th><th>Method</th><th>Channel / To</th><th>Submitted</th><th>Status</th><th>Decision Note</th><th class="text-end">Amount</th><th class="text-end">Action</th></tr></thead>
+      <tbody>
+        {% for h in handovers %}
+        <tr>
+          <td class="fw-semibold"><a href="{{ url_for('drivers.handover_detail', handover_id=h.id) }}">{{ h.handover_number }}</a></td>
+          <td><span class="badge bg-{{ 'dark' if h.method == 'ONLINE' else 'secondary' }}">{{ h.method }}</span></td>
+          <td class="small">{{ h.channel or 'Branch Cash' }} &rarr; {{ h.pay_to.user.full_name if h.pay_to and h.pay_to.user else 'Finance' }}</td>
+          <td class="small text-muted">{{ format_datetime(h.submitted_at) }}</td>
+          <td>
+            {% set tone = 'success' if h.handover_status == 'APPROVED' else ('danger' if h.handover_status == 'REJECTED' else ('secondary' if h.handover_status == 'CANCELLED' else 'warning text-dark')) %}
+            <span class="badge bg-{{ tone }}">{{ h.handover_status.replace('_', ' ') }}</span>
+          </td>
+          <td class="small text-muted">{{ h.decision_note or '—' }}</td>
+          <td class="text-end fw-bold">{{ paisa_to_pkr(h.total_paisa) }}</td>
+          <td class="text-end">
+            <a href="{{ url_for('drivers.handover_detail', handover_id=h.id) }}" class="btn btn-sm btn-outline-primary">View</a>
+            {% if h.handover_status == 'PENDING_APPROVAL' %}
+            <form action="{{ url_for('drivers.cancel_handover', handover_id=h.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Cancel this pending deposit?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-sm btn-outline-danger">Cancel</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="text-center text-muted py-4">No deposits submitted yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

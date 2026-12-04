@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Fast Hub Scan{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Fast Hub Barcode Scan</h1>
+    <p>Scan tracking numbers rapidly. Press Enter to log the scan and refocus immediately.</p>
+  </div>
+  <a href="{{ url_for('hubs.transfers') }}" class="btn btn-outline-secondary">Hub Transfers</a>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-5">
+    <section class="panel">
+      <div class="panel-head"><h2>Scan parcel</h2></div>
+      {% if warning_msg %}
+      <div class="alert alert-warning small"><strong>Warning:</strong> {{ warning_msg }}</div>
+      {% endif %}
+      <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Sorting Hub</label>
+          <select name="hub_id" class="form-select">
+            {% for h in hubs %}
+            <option value="{{ h.id }}" {% if h.id == selected_hub_id %}selected{% endif %}>{{ h.name }} ({{ h.branch.city }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Scan Event</label>
+          <select name="scan_code" class="form-select">
+            <option value="INBOUND" {% if selected_scan == 'INBOUND' %}selected{% endif %}>INBOUND (Hub Arrival)</option>
+            <option value="OUTBOUND" {% if selected_scan == 'OUTBOUND' %}selected{% endif %}>OUTBOUND (Linehaul Dispatch)</option>
+            <option value="DESTINATION_ARRIVAL" {% if selected_scan == 'DESTINATION_ARRIVAL' %}selected{% endif %}>DESTINATION ARRIVAL</option>
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Tracking Number</label>
+          <input type="text" name="tracking_number" class="form-control form-control-lg font-monospace"
+                 value="{{ pending_tracking if pending_tracking else '' }}"
+                 placeholder="Scan or type tracking #" autofocus required>
+        </div>
+        {% if warning_msg %}
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" name="confirm_wrong_hub" value="1" id="confirmWrongHub">
+          <label class="form-check-label small fw-semibold text-danger" for="confirmWrongHub">Confirm intentional scan at non-destination hub</label>
+        </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary w-100"><i class="bi bi-upc-scan me-1"></i>Record Scan</button>
+      </form>
+    </section>
+  </div>
+
+  <div class="col-lg-7">
+    <section class="panel">
+      <div class="panel-head"><h2>Recent hub scans</h2></div>
+      <div class="table-responsive">
+        <table class="table table-clean mb-0">
+          <thead><tr><th>Tracking #</th><th>Hub</th><th>Event</th><th>Staff</th><th>Time</th></tr></thead>
+          <tbody>
+            {% for sc in recent_scans %}
+            <tr>
+              <td class="fw-semibold"><a href="{{ url_for('shipments.show', shipment_id=sc.shipment_id) }}">{{ sc.shipment.tracking_number }}</a></td>
+              <td class="small">{{ sc.hub.name if sc.hub else '—' }}</td>
+              <td><span class="badge bg-info text-dark">{{ sc.scan_code }}</span></td>
+              <td class="small text-muted">{{ sc.scanned_by.user.full_name if sc.scanned_by and sc.scanned_by.user else 'Staff' }}</td>
+              <td class="small text-muted">{{ format_datetime(sc.scanned_at) }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="5" class="text-center text-muted py-4">No recent scans recorded.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

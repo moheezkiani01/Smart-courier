@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Schema Verification Script for Smart Courier & Parcel Delivery Management System.
-Verifies all 56 SQLAlchemy business tables, audit mixin columns, SQLite foreign key enforcement,
+Verifies all 60 SQLAlchemy business tables, audit mixin columns, SQLite foreign key enforcement,
 and integrity constraints.
 """
 import os
@@ -40,6 +40,7 @@ EXPECTED_TABLES = [
     "packaging_types",
     "rate_cards",
     "rate_card_rules",
+    "seasonal_surcharges",
     # Group D: Shipments & Booking (8)
     "shipments",
     "shipment_items",
@@ -70,7 +71,9 @@ EXPECTED_TABLES = [
     "refunds",
     "discounts",
     "shipment_discounts",
-    # Group G: Support & Auditing (7)
+    "cod_handovers",
+    "cod_handover_items",
+    # Group G: Support & Auditing (8)
     "support_tickets",
     "ticket_messages",
     "notifications",
@@ -78,6 +81,7 @@ EXPECTED_TABLES = [
     "audit_logs",
     "app_settings",
     "customer_feedback",
+    "canned_replies",
 ]
 
 REQUIRED_AUDIT_COLUMNS = {
@@ -123,9 +127,8 @@ def verify_schema(app, db):
 
             # 3. Tables in database vs metadata
             db_tables = set(inspector.get_table_names())
-            # Filter out alembic_version if present
-            business_tables = [t for t in db_tables if t != "alembic_version"]
-            print(f"[*] Database Business Tables Found: {len(business_tables)} / 56")
+            business_tables = [t for t in db_tables if t not in ("alembic_version", "sqlite_sequence")]
+            print(f"[*] Database Business Tables Found: {len(business_tables)} / {len(EXPECTED_TABLES)}")
 
             missing_tables = set(EXPECTED_TABLES) - set(business_tables)
             if missing_tables:
@@ -148,7 +151,7 @@ def verify_schema(app, db):
                     print(f"    {table_name}: {missing}")
                 return False
 
-            print("[+] All 56 business tables verified successfully with all audit columns!")
+            print(f"[+] All {len(EXPECTED_TABLES)} business tables verified successfully with all audit columns!")
             print("=" * 70)
             return True
 

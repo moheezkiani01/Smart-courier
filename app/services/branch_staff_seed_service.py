@@ -8,6 +8,8 @@ from app.models.organization import Branch, Employee, EmployeeBranch
 
 
 BRANCH_STAFF = [
+    # Lahore second Finance Officer (for Pay-To dropdown)
+    ("finance2.lahore@smartcourier.pk", "Adnan Rauf", "0321-7788990", "FINANCE_OFFICER", "BR-LHR-01", "EMP-1009", "Finance Officer", None),
     # Karachi (BR-KHI-01)
     ("karachi.manager@smartcourier.pk", "Imran Siddiqui", "0321-2345678", "BRANCH_MANAGER", "BR-KHI-01", "EMP-2001", "Branch Manager", None),
     ("booking.karachi@smartcourier.pk", "Sana Malik", "0333-4567812", "BOOKING_AGENT", "BR-KHI-01", "EMP-2002", "Booking Officer", None),

@@ -3,35 +3,58 @@
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-8">
+        <!-- Language & Share bar -->
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div class="btn-group btn-group-sm" role="group" aria-label="Language switch">
+                <a href="{{ url_for('tracking.view', tracking_number=shipment.tracking_number, lang='en') }}" class="btn btn-outline-primary {{ 'active' if lang == 'en' else '' }}">English</a>
+                <a href="{{ url_for('tracking.view', tracking_number=shipment.tracking_number, lang='ur_roman') }}" class="btn btn-outline-primary {{ 'active' if lang == 'ur_roman' else '' }}">Roman Urdu</a>
+                <a href="{{ url_for('tracking.view', tracking_number=shipment.tracking_number, lang='ur') }}" class="btn btn-outline-primary {{ 'active' if lang == 'ur' else '' }}">اردو</a>
+            </div>
+            {% set wa_text = 'Track your parcel ' ~ shipment.tracking_number ~ ': ' ~ url_for('tracking.view', tracking_number=shipment.tracking_number, _external=True) %}
+            <a href="https://wa.me/?text={{ wa_text|urlencode }}" target="_blank" rel="noopener" class="btn btn-sm btn-success">
+                <i class="bi bi-whatsapp me-1"></i>Share on WhatsApp
+            </a>
+        </div>
+
         <!-- Tracking Header Card -->
         <div class="card shadow-sm border-0 mb-4 bg-primary text-white">
-            <div class="card-body p-4 d-flex justify-content-between align-items-center">
+            <div class="card-body p-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
                 <div>
                     <span class="text-white-50 text-uppercase small fw-bold">Live Shipment Tracking</span>
                     <h2 class="h3 mb-1 text-white">{{ shipment.tracking_number }}</h2>
                     <span class="badge bg-warning text-dark fs-6">{{ shipment.shipment_status }}</span>
+                    {% if shipment.preferred_slot %}
+                    <span class="badge bg-light text-dark ms-1">Slot: {{ shipment.preferred_slot }}</span>
+                    {% endif %}
                 </div>
                 <div class="text-end">
-                    <span class="text-white-50 small d-block">Expected SLA</span>
-                    <span class="fw-bold">{{ shipment.service_type.name }} ({{ shipment.service_type.target_days }} Days)</span>
+                    <span class="text-white-50 small d-block">Expected Delivery</span>
+                    <span class="fw-bold">{{ shipment.promised_delivery_date.strftime('%d %b %Y') if shipment.promised_delivery_date else (shipment.service_type.name ~ ' (' ~ shipment.service_type.target_days ~ ' Days)') }}</span>
+                    <div class="small text-white-50">{{ shipment.service_type.name }}</div>
                 </div>
             </div>
         </div>
 
+        {% if otp_notice %}
+        <div class="alert alert-info shadow-sm d-flex align-items-center gap-2 mb-4">
+            <i class="bi bi-shield-lock-fill fs-5"></i>
+            <div><strong>Simulated SMS OTP:</strong> {{ otp_notice }}</div>
+        </div>
+        {% endif %}
+
         <!-- Tracking Timeline -->
-        <div class="card shadow-sm border-0 mb-4">
-            <div class="card-header bg-white py-3">
-                <h5 class="card-title mb-0 h6 fw-bold"><i class="bi bi-geo-alt-fill me-2 text-primary"></i>Delivery Milestones</h5>
+        <div class="card shadow-sm border-0 mb-4" {% if lang == 'ur' %}dir="rtl" style="font-family:'Noto Nastaliq Urdu','Jameel Noori Nastaleeq',Tahoma,sans-serif;"{% endif %}>
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <h5 class="card-title mb-0 h6 fw-bold"><i class="bi bi-geo-alt-fill me-2 text-primary"></i>{{ 'ڈیلیوری مراحل' if lang == 'ur' else ('Delivery Marahil' if lang == 'ur_roman' else 'Delivery Milestones') }}</h5>
             </div>
             <div class="card-body p-4">
-                <div class="position-relative ps-4" style="border-left: 2px solid #e2e8f0; margin-left: 10px;">
-                    {% for event in events %}
+                <div class="position-relative {{ 'pe-4' if lang == 'ur' else 'ps-4' }}" style="{{ 'border-right' if lang == 'ur' else 'border-left' }}: 2px solid #e2e8f0; {{ 'margin-right' if lang == 'ur' else 'margin-left' }}: 10px;">
+                    {% for item in localized_events %}
                     <div class="mb-4 position-relative">
-                        <!-- Bullet Dot -->
-                        <div class="position-absolute bg-primary rounded-circle" style="width: 12px; height: 12px; left: -30px; top: 4px;"></div>
+                        <div class="position-absolute bg-primary rounded-circle" style="width: 12px; height: 12px; {{ 'right' if lang == 'ur' else 'left' }}: -30px; top: 4px;"></div>
                         <div>
-                            <span class="fw-bold text-dark">{{ event.public_message }}</span>
-                            <div class="small text-muted">{{ format_datetime(event.occurred_at) }}</div>
+                            <span class="fw-bold text-dark">{{ item.text }}</span>
+                            <div class="small text-muted">{{ format_datetime(item.event.occurred_at) }}</div>
                         </div>
                     </div>
                     {% else %}
@@ -40,6 +63,44 @@
                 </div>
             </div>
         </div>
+
+        {% if shipment.shipment_status == 'DELIVERY_FAILED' %}
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-header bg-white py-3">
+                <h5 class="card-title mb-0 h6 fw-bold text-warning"><i class="bi bi-calendar2-check me-2"></i>Request Redelivery Time Slot</h5>
+            </div>
+            <div class="card-body">
+                {% if shipment.reschedule_status == 'PENDING' %}
+                <div class="alert alert-info py-2 small">Pending reschedule already submitted: <strong>{{ shipment.reschedule_slot }}</strong>{% if shipment.reschedule_note %} ({{ shipment.reschedule_note }}){% endif %}.</div>
+                {% endif %}
+                <form method="POST" action="{{ url_for('tracking.reschedule', tracking_number=shipment.tracking_number) }}" class="row g-3">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Preferred Slot</label>
+                        <select name="reschedule_slot" class="form-select form-select-sm">
+                            <option value="MORNING">Morning (09:00-13:00)</option>
+                            <option value="AFTERNOON">Afternoon (13:00-17:00)</option>
+                            <option value="EVENING">Evening (17:00-20:00)</option>
+                            <option value="ANYTIME">Anytime</option>
+                        </select>
+                    </div>
+                    {% if not is_owner_or_staff %}
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Last 4 digits of recipient phone</label>
+                        <input type="text" name="phone_check" class="form-control form-control-sm" placeholder="e.g. 4321" required>
+                    </div>
+                    {% endif %}
+                    <div class="col-md-{{ '4' if not is_owner_or_staff else '8' }}">
+                        <label class="form-label small fw-semibold">Instructions</label>
+                        <input type="text" name="reschedule_note" class="form-control form-control-sm" placeholder="e.g. After Asr prayer">
+                    </div>
+                    <div class="col-12">
+                        <button type="submit" class="btn btn-sm btn-warning fw-semibold">Request Redelivery</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        {% endif %}
 
         <div class="text-center">
             <a href="{{ url_for('main.index') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Return to Portal</a>

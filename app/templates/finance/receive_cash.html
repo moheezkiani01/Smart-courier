@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Receive Cash from Driver{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Receive Cash (In Person)</h1>
+    <p>Select a driver in your branch, tick the COD collections handed over, and enter the cash counted.</p>
+  </div>
+  <a href="{{ url_for('finance.handovers') }}" class="btn btn-outline-secondary">Back to Deposits Queue</a>
+</div>
+
+<section class="panel">
+  <form method="GET" action="{{ url_for('finance.receive_cash') }}" class="row g-3 align-items-end mb-4 pb-3 border-bottom">
+    <div class="col-md-8">
+      <label class="form-label small fw-semibold">1. Select driver in your branch</label>
+      <select name="driver_id" class="form-select" onchange="this.form.submit()">
+        {% for val, label in form.driver_id.choices %}
+        <option value="{{ val }}" {% if val == selected_driver_id %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4">
+      <button type="submit" class="btn btn-outline-primary w-100">Load Driver Cash</button>
+    </div>
+  </form>
+
+  {% if not collections %}
+  <div class="text-center py-4 text-muted">Selected driver has no outstanding `COLLECTED` COD cash in hand.</div>
+  {% else %}
+  <form method="POST" action="{{ url_for('finance.receive_cash', driver_id=selected_driver_id) }}">
+    {{ form.hidden_tag() }}
+    <input type="hidden" name="driver_id" value="{{ selected_driver_id }}">
+    <div class="table-responsive mb-3">
+      <table class="table table-clean mb-0">
+        <thead><tr><th style="width:40px">Tick</th><th>Tracking #</th><th>Delivered / Collected</th><th>Recipient</th><th class="text-end">Amount</th></tr></thead>
+        <tbody>
+          {% for c in collections %}
+          <tr>
+            <td><input type="checkbox" name="collection_ids" value="{{ c.id }}" class="form-check-input cash-pick" data-paisa="{{ c.amount_paisa }}" checked></td>
+            <td class="fw-semibold">{{ c.shipment.tracking_number }}</td>
+            <td class="small text-muted">{{ format_datetime(c.collected_at) }}</td>
+            <td class="small">{{ c.shipment.recipient_address.person_name if c.shipment.recipient_address else c.shipment.customer.full_name }}</td>
+            <td class="text-end fw-bold">{{ paisa_to_pkr(c.amount_paisa) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr class="table-light"><th colspan="4" class="text-end">Expected total:</th><th class="text-end fw-bold text-primary" id="expected-cash-total">Rs. 0.00</th></tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="row g-3 align-items-end">
+      <div class="col-md-4">
+        {{ form.counted_pkr.label(class="form-label small fw-semibold") }}
+        {{ form.counted_pkr(class="form-control", placeholder="0.00", step="0.01") }}
+      </div>
+      <div class="col-md-5">
+        {{ form.note.label(class="form-label small fw-semibold") }}
+        {{ form.note(class="form-control", placeholder="Counted in front of driver") }}
+      </div>
+      <div class="col-md-3 d-flex gap-2">
+        {{ form.submit(class="btn btn-success flex-grow-1") }}
+        <a href="{{ url_for('finance.handovers') }}" class="btn btn-outline-secondary">Cancel</a>
+      </div>
+    </div>
+  </form>
+  <script>
+  document.addEventListener('DOMContentLoaded', function () {
+    var checks = document.querySelectorAll('.cash-pick');
+    var el = document.getElementById('expected-cash-total');
+    function updateCashTotal() {
+      var total = 0;
+      checks.forEach(function (c) { if (c.checked) total += parseInt(c.dataset.paisa || '0', 10); });
+      if (el) el.textContent = 'Rs. ' + (total / 100).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    checks.forEach(function (c) { c.addEventListener('change', updateCashTotal); });
+    updateCashTotal();
+  });
+  </script>
+  {% endif %}
+</section>
+{% endblock %}

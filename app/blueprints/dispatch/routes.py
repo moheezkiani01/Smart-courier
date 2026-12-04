@@ -1,10 +1,10 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from flask import render_template, redirect, url_for, flash, request
 from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.dispatch import dispatch_bp
 from app.security.rbac import roles_required
-from app.security.scope import scope_by_branch, require_branch, branch_choices
+from app.security.scope import scope_by_branch, require_branch, branch_choices, require_any_branch
 from app.models.dispatch import Route, RouteStop, Vehicle, Driver
 from app.models.organization import Branch, Employee
 from app.models.shipments import Shipment
@@ -17,7 +17,45 @@ from app.services.audit_service import log_audit
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "DISPATCHER")
 def routes():
     routes_list = scope_by_branch(Route.query.filter_by(is_deleted=False), Route.branch_id).order_by(Route.route_date.desc()).all()
-    return render_template("dispatch/routes.html", routes=routes_list)
+    pending_reschedules = scope_by_branch(
+        Shipment.query.filter_by(reschedule_status="PENDING", is_deleted=False),
+        Shipment.destination_branch_id,
+        Shipment.origin_branch_id,
+    ).all()
+    today = date.today()
+    soon = today + timedelta(days=30)
+    expiring_drivers = scope_by_branch(
+        Driver.query.join(Employee, Driver.employee_id == Employee.id).filter(
+            Driver.is_deleted == False, Driver.license_expires_on <= soon
+        ),
+        Employee.primary_branch_id,
+    ).all()
+    service_due_vehicles = scope_by_branch(
+        Vehicle.query.filter(
+            Vehicle.is_deleted == False, Vehicle.service_due_on.isnot(None), Vehicle.service_due_on <= soon
+        ),
+        Vehicle.branch_id,
+    ).all()
+    return render_template(
+        "dispatch/routes.html",
+        routes=routes_list,
+        pending_reschedules=pending_reschedules,
+        expiring_drivers=expiring_drivers,
+        service_due_vehicles=service_due_vehicles,
+    )
+
+
+@dispatch_bp.route("/reschedule/<int:shipment_id>/confirm", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "DISPATCHER")
+def confirm_reschedule(shipment_id):
+    sh = Shipment.query.filter_by(id=shipment_id, is_deleted=False).first_or_404()
+    require_any_branch(sh.destination_branch_id, sh.origin_branch_id)
+    sh.reschedule_status = "CONFIRMED"
+    log_audit("CONFIRM_RESCHEDULE", "Shipment", sh.id, after={"slot": sh.preferred_slot}, user_id=current_user.id)
+    db.session.commit()
+    flash(f"Confirmed redelivery slot ({sh.preferred_slot}) for {sh.tracking_number}.", "success")
+    return redirect(url_for("dispatch.routes"))
 
 @dispatch_bp.route("/routes/new", methods=["GET", "POST"])
 @login_required
@@ -61,7 +99,7 @@ def route_detail(route_id):
     route = Route.query.filter_by(id=route_id, is_deleted=False).first_or_404()
     require_branch(route.branch_id)
     form = RouteStopForm()
-    # Available undelivered shipments
+    # Available undelivered shipments sorted by delivery time slot
     available_shipments = scope_by_branch(
         Shipment.query.filter(
             Shipment.shipment_status.in_(["BOOKED", "PICKED_UP", "AT_ORIGIN_HUB", "AT_DESTINATION_HUB", "DELIVERY_FAILED"]),
@@ -70,9 +108,30 @@ def route_detail(route_id):
         Shipment.origin_branch_id,
         Shipment.destination_branch_id,
     ).all()
-    form.shipment_id.choices = [(s.id, f"{s.tracking_number} — {s.shipment_status}") for s in available_shipments]
+    slot_order = {"MORNING": 0, "AFTERNOON": 1, "EVENING": 2, "ANYTIME": 3}
+    available_shipments.sort(key=lambda s: (slot_order.get(s.preferred_slot or "ANYTIME", 3), s.id))
+    form.shipment_id.choices = [(s.id, f"{s.tracking_number} — {s.shipment_status} [{s.preferred_slot}] ({s.weight_grams}g)") for s in available_shipments]
+
+    used_grams = sum(st.shipment.weight_grams for st in route.stops if not st.is_deleted and st.shipment)
+    cap_grams = route.vehicle.capacity_grams if route.vehicle else 50000
 
     if form.validate_on_submit():
+        selected_sh = db.session.get(Shipment, form.shipment_id.data)
+        add_grams = selected_sh.weight_grams if selected_sh else 0
+        if cap_grams and (used_grams + add_grams) > cap_grams and request.form.get("allow_overload") != "1":
+            flash(
+                f"Route capacity exceeded: adding {add_grams}g brings total to {used_grams + add_grams}g "
+                f"above vehicle limit ({cap_grams}g). Tick overload override if intentional.",
+                "danger",
+            )
+            return render_template(
+                "dispatch/route_detail.html",
+                route=route,
+                form=form,
+                used_grams=used_grams,
+                cap_grams=cap_grams,
+                show_overload=True,
+            )
         try:
             DispatchService.add_route_stop(
                 route_id=route.id,
@@ -87,7 +146,24 @@ def route_detail(route_id):
             db.session.rollback()
             flash(f"Stop assignment failed: {str(e)}", "danger")
 
-    return render_template("dispatch/route_detail.html", route=route, form=form)
+    today = date.today()
+    soon = today + timedelta(days=30)
+    warnings = []
+    if route.driver and route.driver.license_expires_on <= soon:
+        warnings.append(f"Driver licence expires on {route.driver.license_expires_on}.")
+    if route.vehicle and route.vehicle.service_due_on and route.vehicle.service_due_on <= soon:
+        warnings.append(f"Vehicle maintenance due on {route.vehicle.service_due_on}.")
+    if cap_grams and used_grams > cap_grams:
+        warnings.append(f"Route load ({used_grams}g) exceeds vehicle capacity ({cap_grams}g).")
+
+    return render_template(
+        "dispatch/route_detail.html",
+        route=route,
+        form=form,
+        used_grams=used_grams,
+        cap_grams=cap_grams,
+        warnings=warnings,
+    )
 
 @dispatch_bp.route("/vehicles", methods=["GET", "POST"])
 @login_required

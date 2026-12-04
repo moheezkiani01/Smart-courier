@@ -1,4 +1,4 @@
-"""Idempotent Pakistani sample data pack guaranteeing >= 3 rows across all 56 tables."""
+"""Idempotent Pakistani sample data pack guaranteeing >= 3 rows across all 60 tables."""
 import hashlib
 from datetime import date, datetime, timedelta
 from app.extensions import db
@@ -11,6 +11,7 @@ from app.models.catalog import (
     ParcelCategory,
     RecipientAddress,
     RecipientProfile,
+    SeasonalSurcharge,
     ServiceType,
 )
 from app.models.dispatch import (
@@ -26,11 +27,22 @@ from app.models.dispatch import (
     Vehicle,
     VehicleAssignment,
 )
-from app.models.finance import CodCollection, CodRemittance, Discount, Invoice, Payment, Refund, ShipmentDiscount
+from app.models.finance import (
+    CodCollection,
+    CodHandover,
+    CodHandoverItem,
+    CodRemittance,
+    Discount,
+    Invoice,
+    Payment,
+    Refund,
+    ShipmentDiscount,
+)
 from app.models.organization import Branch, Employee, Hub, ServiceZone
 from app.models.shipments import PickupAssignment, PickupRequest, Shipment, ShipmentDocument, ShipmentStatusHistory
 from app.models.support import (
     AppSetting,
+    CannedReply,
     CustomerFeedback,
     Notification,
     NotificationTemplate,
@@ -634,6 +646,185 @@ def seed_pakistani_pack() -> dict:
                     created_by=actor_id,
                 )
             )
+
+    # 4. Seed Canned Replies (>= 3)
+    for title, cat, body in [
+        ("Parcel is at hub", "DELIVERY", "Aap ka parcel hub par pohanch chuka hai, kal tak deliver ho jayega."),
+        ("Address confirm karein", "ADDRESS", "Barah-e-meharbani apna mukammal address aur landmark bhej dein."),
+        ("Refund process", "FINANCE", "Aap ka refund 3 se 5 working days mein process ho jayega."),
+    ]:
+        if not CannedReply.query.filter_by(title=title).first():
+            db.session.add(
+                CannedReply(title=title, category=cat, body=body, is_active=True, created_by=actor_id)
+            )
+
+    # 5. Seed Seasonal Surcharges (>= 3)
+    for sname, stype, sval, vfrom, vuntil in [
+        ("Eid-ul-Fitr rush", "PERCENTAGE", 1000, date(2027, 3, 25), date(2027, 4, 5)),
+        ("Eid-ul-Adha rush", "PERCENTAGE", 1000, date(2027, 6, 14), date(2027, 6, 24)),
+        ("Winter peak", "FIXED", 5000, date(2026, 12, 15), date(2027, 1, 15)),
+    ]:
+        if not SeasonalSurcharge.query.filter_by(name=sname).first():
+            db.session.add(
+                SeasonalSurcharge(
+                    name=sname,
+                    surcharge_type=stype,
+                    value=sval,
+                    valid_from=vfrom,
+                    valid_until=vuntil,
+                    is_active=True,
+                    created_by=actor_id,
+                )
+            )
+
+    # 6. Seed CodHandover & CodHandoverItem (>= 3 each, matching Part 6 scenarios)
+    lhr_b = branches.get("BR-LHR-01")
+    drv_lhr_emp = Employee.query.filter_by(employee_no="EMP-1005").first()
+    drv_lhr = Driver.query.filter_by(employee_id=drv_lhr_emp.id).first() if drv_lhr_emp else Driver.query.first()
+    fin_saima = Employee.query.filter_by(employee_no="EMP-1006").first() or drv_lhr_emp
+    if lhr_b and drv_lhr and fin_saima:
+        # Ensure 4 COD collections for Part 6 scenarios
+        pk_ho_colls = []
+        ho_coll_specs = [
+            ("PK-TRK-HO-01", 350000, "Opposite Dolmen Mall, Clifton, 2nd gate", "MORNING", "SUBMITTED"),
+            ("PK-TRK-HO-02", 220000, "Near Liberty Market roundabout, Gulberg", "AFTERNOON", "SUBMITTED"),
+            ("PK-TRK-HO-03", 875000, "Behind Centaurus Mall, F-8 side entrance", "EVENING", "HANDED_OVER"),
+            ("PK-TRK-HO-04", 150000, "Main Market Gulberg II, Gate 1", "ANYTIME", "COLLECTED"),
+        ]
+        for trk, amt, landmark, slot, cstat in ho_coll_specs:
+            sh_ho = Shipment.query.filter_by(tracking_number=trk).first()
+            if not sh_ho:
+                z_lhr = zones.get("ZONE-LHR") or default_zone
+                if z_lhr:
+                    sh_ho = ShipmentService.book_shipment(
+                        customer_id=cust_default.id,
+                        origin_branch_id=lhr_b.id,
+                        destination_branch_id=lhr_b.id,
+                        service_type_id=svc_default.id,
+                        parcel_category_id=cat_default.id,
+                        packaging_type_id=pkg_default.id,
+                        sender_data={"name": "Apex Merchant Ltd", "phone": "0321-8899001", "zone_id": z_lhr.id, "line1": "Gulberg III", "city": "Lahore", "landmark": landmark},
+                        recipient_data={"name": "Bilal Khan", "phone": "0300-5544332", "zone_id": z_lhr.id, "line1": "DHA Phase 5", "city": "Lahore", "landmark": landmark},
+                        items_data=[{"description": "COD Sample Parcel", "quantity": 1, "weight_grams": 1000, "declared_value_paisa": amt}],
+                        actor_user_id=actor_id,
+                        declared_value_paisa=amt,
+                        cod_due_paisa=amt,
+                        preferred_slot=slot,
+                        slot_note="after Maghrib" if slot == "EVENING" else None,
+                    )
+                    sh_ho.tracking_number = trk
+                    sh_ho.shipment_status = "DELIVERED"
+                    db.session.flush()
+            if sh_ho:
+                cc = CodCollection.query.filter_by(shipment_id=sh_ho.id).first()
+                if not cc:
+                    cc = CodCollection(
+                        shipment_id=sh_ho.id,
+                        collected_by_driver_id=drv_lhr.id,
+                        amount_paisa=amt,
+                        collected_at=datetime.utcnow() - timedelta(hours=6),
+                        collection_status=cstat,
+                        created_by=actor_id,
+                    )
+                    db.session.add(cc)
+                    db.session.flush()
+                pk_ho_colls.append(cc)
+
+        if len(pk_ho_colls) >= 4:
+            tiny_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00H\x00H\x00\x00\xff\xd9"
+            ho1 = CodHandover.query.filter_by(handover_number="HO-2026-000001").first()
+            if not ho1:
+                ho1 = CodHandover(
+                    handover_number="HO-2026-000001",
+                    driver_id=drv_lhr.id,
+                    branch_id=lhr_b.id,
+                    method="ONLINE",
+                    channel="JAZZCASH",
+                    total_paisa=570000,
+                    pay_to_employee_id=fin_saima.id,
+                    reference_code="JC26120400789",
+                    transferred_at=datetime.utcnow() - timedelta(hours=4),
+                    sender_note="Kamran Akram 0300-6667788",
+                    receipt_name="receipt_jc.jpg",
+                    receipt_mime="image/jpeg",
+                    receipt_blob=tiny_jpg,
+                    handover_status="PENDING_APPROVAL",
+                    created_by=actor_id,
+                )
+                db.session.add(ho1)
+                db.session.flush()
+                for c in (pk_ho_colls[0], pk_ho_colls[1]):
+                    db.session.add(CodHandoverItem(handover_id=ho1.id, cod_collection_id=c.id, amount_paisa=c.amount_paisa, created_by=actor_id))
+
+            ho2 = CodHandover.query.filter_by(handover_number="HO-2026-000002").first()
+            if not ho2:
+                ho2 = CodHandover(
+                    handover_number="HO-2026-000002",
+                    driver_id=drv_lhr.id,
+                    branch_id=lhr_b.id,
+                    method="ONLINE",
+                    channel="MEEZAN",
+                    total_paisa=875000,
+                    received_amount_paisa=875000,
+                    pay_to_employee_id=fin_saima.id,
+                    reference_code="MZN-IBFT-558210",
+                    transferred_at=datetime.utcnow() - timedelta(days=1),
+                    sender_note="Kamran Akram",
+                    receipt_name="receipt_mzn.jpg",
+                    receipt_mime="image/jpeg",
+                    receipt_blob=tiny_jpg,
+                    handover_status="APPROVED",
+                    decided_at=datetime.utcnow() - timedelta(hours=20),
+                    decided_by_employee_id=fin_saima.id,
+                    created_by=actor_id,
+                )
+                db.session.add(ho2)
+                db.session.flush()
+                db.session.add(CodHandoverItem(handover_id=ho2.id, cod_collection_id=pk_ho_colls[2].id, amount_paisa=pk_ho_colls[2].amount_paisa, created_by=actor_id))
+
+            ho3 = CodHandover.query.filter_by(handover_number="HO-2026-000003").first()
+            if not ho3:
+                ho3 = CodHandover(
+                    handover_number="HO-2026-000003",
+                    driver_id=drv_lhr.id,
+                    branch_id=lhr_b.id,
+                    method="ONLINE",
+                    channel="EASYPAISA",
+                    total_paisa=150000,
+                    pay_to_employee_id=fin_saima.id,
+                    reference_code="EP26120355112",
+                    transferred_at=datetime.utcnow() - timedelta(days=1),
+                    receipt_name="receipt_ep.jpg",
+                    receipt_mime="image/jpeg",
+                    receipt_blob=tiny_jpg,
+                    handover_status="REJECTED",
+                    decided_at=datetime.utcnow() - timedelta(hours=18),
+                    decided_by_employee_id=fin_saima.id,
+                    decision_note="Amount not received in account",
+                    created_by=actor_id,
+                )
+                db.session.add(ho3)
+                db.session.flush()
+                db.session.add(CodHandoverItem(handover_id=ho3.id, cod_collection_id=pk_ho_colls[3].id, amount_paisa=pk_ho_colls[3].amount_paisa, created_by=actor_id))
+
+            ho4 = CodHandover.query.filter_by(handover_number="HO-2026-000004").first()
+            if not ho4:
+                ho4 = CodHandover(
+                    handover_number="HO-2026-000004",
+                    driver_id=drv_lhr.id,
+                    branch_id=lhr_b.id,
+                    method="CASH",
+                    total_paisa=875000,
+                    received_amount_paisa=875000,
+                    pay_to_employee_id=fin_saima.id,
+                    handover_status="APPROVED",
+                    decided_at=datetime.utcnow() - timedelta(hours=10),
+                    decided_by_employee_id=fin_saima.id,
+                    decision_note="Counted in front of driver",
+                    created_by=actor_id,
+                )
+                db.session.add(ho4)
+                db.session.flush()
 
     db.session.commit()
     return stats

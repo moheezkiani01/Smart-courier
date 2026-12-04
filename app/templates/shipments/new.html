@@ -152,6 +152,19 @@
                                 {{ form.sender_line1(class="form-control" + (" is-invalid" if form.sender_line1.errors else ""), placeholder="Street Address, Building, Floor") }}
                             </div>
 
+                            <div class="row g-2 mb-2">
+                                <div class="col-md-7">
+                                    {{ form.sender_landmark.label(class="form-label small fw-semibold") }}
+                                    {{ form.sender_landmark(class="form-control form-control-sm", placeholder="e.g. Opposite Dolmen Mall 2nd Gate") }}
+                                </div>
+                                <div class="col-md-5 d-flex align-items-end">
+                                    <div class="form-check mb-1">
+                                        {{ form.sender_call_before(class="form-check-input") }}
+                                        {{ form.sender_call_before.label(class="form-check-label small") }}
+                                    </div>
+                                </div>
+                            </div>
+
                             <div class="row g-2">
                                 <div class="col-md-6">
                                     {{ form.sender_postal.label(class="form-label small fw-semibold") }}
@@ -202,7 +215,20 @@
 
                             <div class="mb-3">
                                 {{ form.recipient_line1.label(class="form-label small fw-semibold") }}
-                                {{ form.recipient_line1(class="form-control" + (" is-invalid" if form.recipient_line1.errors else ""), placeholder="Complete Delivery Address & Landmark") }}
+                                {{ form.recipient_line1(class="form-control" + (" is-invalid" if form.recipient_line1.errors else ""), placeholder="Complete Delivery Address") }}
+                            </div>
+
+                            <div class="row g-2 mb-2">
+                                <div class="col-md-7">
+                                    {{ form.recipient_landmark.label(class="form-label small fw-semibold") }}
+                                    {{ form.recipient_landmark(class="form-control form-control-sm", placeholder="e.g. Near Liberty Market roundabout") }}
+                                </div>
+                                <div class="col-md-5 d-flex align-items-end">
+                                    <div class="form-check mb-1">
+                                        {{ form.recipient_call_before(class="form-check-input") }}
+                                        {{ form.recipient_call_before.label(class="form-check-label small") }}
+                                    </div>
+                                </div>
                             </div>
 
                             <div class="row g-2">
@@ -297,28 +323,36 @@
                     </div>
 
                     <div class="row g-3">
-                        <div class="col-md-6">
+                        <div class="col-md-4">
                             {{ form.pickup_type.label(class="form-label small fw-semibold") }}
                             {{ form.pickup_type(class="form-select", id="pickupTypeSelect") }}
                         </div>
-                        <div class="col-md-6" id="timeSlotContainer">
+                        <div class="col-md-4" id="timeSlotContainer">
                             {{ form.pickup_time_slot.label(class="form-label small fw-semibold") }}
                             {{ form.pickup_time_slot(class="form-select") }}
+                        </div>
+                        <div class="col-md-4">
+                            {{ form.preferred_slot.label(class="form-label small fw-semibold") }}
+                            {{ form.preferred_slot(class="form-select") }}
                         </div>
                     </div>
 
                     <div class="row g-3 mt-1">
-                        <div class="col-md-6">
+                        <div class="col-md-4">
                             {{ form.cod_due_pkr.label(class="form-label small fw-semibold") }}
                             <div class="input-group">
                                 <span class="input-group-text small text-danger fw-bold">PKR</span>
                                 {{ form.cod_due_pkr(class="form-control", type="number", min="0", placeholder="0", id="codDueInput") }}
                             </div>
                             <div class="form-text small text-muted">
-                                <strong>COD Collection:</strong> Money courier driver will collect from the recipient on your behalf (remitted to you separately). Enter 0 for pre-paid parcels.
+                                <strong>COD Collection:</strong> Enter 0 for pre-paid parcels.
                             </div>
                         </div>
-                        <div class="col-md-6">
+                        <div class="col-md-4">
+                            {{ form.slot_note.label(class="form-label small fw-semibold") }}
+                            {{ form.slot_note(class="form-control", placeholder="e.g. After Maghrib, not Friday 1-2pm") }}
+                        </div>
+                        <div class="col-md-4">
                             {{ form.pickup_notes.label(class="form-label small fw-semibold") }}
                             {{ form.pickup_notes(class="form-control", rows="2", placeholder="e.g. Call before arrival, leave with receptionist...") }}
                         </div>

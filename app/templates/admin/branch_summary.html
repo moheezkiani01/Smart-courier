@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Daily Branch Summary{% endblock %}
+{% block extra_css %}
+<style>
+@media print {
+  .app-topbar, .app-side, footer, .no-print { display: none !important; }
+  .app-shell, .app-main { display: block !important; height: auto !important; overflow: visible !important; padding: 0 !important; }
+}
+</style>
+{% endblock %}
+{% block content %}
+<div class="pg-head no-print">
+  <div>
+    <h1>Daily Branch Summary</h1>
+    <p>Operational counts and COD deposit totals for {{ target_date.strftime('%d %b %Y') }}.</p>
+  </div>
+  <div class="d-flex gap-2 align-items-center">
+    <form method="GET" class="d-flex gap-2">
+      <input type="date" name="date" value="{{ target_date.isoformat() }}" class="form-control form-control-sm">
+      <button type="submit" class="btn btn-sm btn-outline-primary">Load</button>
+    </form>
+    <button type="button" class="btn btn-sm btn-primary" onclick="window.print()"><i class="bi bi-printer me-1"></i>Print</button>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="d-flex justify-content-between border-bottom pb-2 mb-3">
+    <h2 class="h5 fw-bold mb-0">Smart Courier &mdash; Daily Operations Summary</h2>
+    <span class="text-muted">{{ target_date.strftime('%A, %d %B %Y') }}</span>
+  </div>
+  <div class="kpi-grid mb-0">
+    <div class="kpi"><div class="kpi-top"><span class="kpi-label">Booked</span></div><div class="kpi-val">{{ booked_cnt }}</div></div>
+    <div class="kpi ok"><div class="kpi-top"><span class="kpi-label">Delivered</span></div><div class="kpi-val">{{ delivered_cnt }}</div></div>
+    <div class="kpi bad"><div class="kpi-top"><span class="kpi-label">Failed</span></div><div class="kpi-val">{{ failed_cnt }}</div></div>
+    <div class="kpi warn"><div class="kpi-top"><span class="kpi-label">COD Collected</span></div><div class="kpi-val">{{ paisa_to_pkr(cod_collected_paisa) }}</div></div>
+  </div>
+  <div class="mt-3 p-3 rounded border bg-light d-flex justify-content-between">
+    <span>Deposits Approved Today ({{ approved_count }} handover(s))</span>
+    <strong class="text-success">{{ paisa_to_pkr(deposits_approved_paisa) }}</strong>
+  </div>
+</section>
+{% endblock %}

@@ -1,6 +1,6 @@
 # Smart Courier & Parcel Delivery Management System — Database Schema Specification
 
-This document provides the authoritative inventory and technical specification for all **56 relational SQLAlchemy business tables** in the Smart Courier system.
+This document provides the authoritative inventory and technical specification for all **60 relational SQLAlchemy business tables** in the Smart Courier system.
 
 ---
 
@@ -597,14 +597,26 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
   - `comment`: `VARCHAR(500)`, NULLABLE
   - `submitted_at`: `DATETIME`, NOT NULL DEFAULT UTC Now
 
+#### 57. `cod_handovers`
+- **Domain Columns:** `handover_number` (UNIQUE), `driver_id`, `branch_id`, `method` (`CASH`|`ONLINE`), `channel`, `total_paisa`, `received_amount_paisa`, `pay_to_employee_id`, `reference_code` (UNIQUE per channel), `transferred_at`, `receipt_blob`, `handover_status` (`PENDING_APPROVAL`|`APPROVED`|`REJECTED`|`CANCELLED`), `decided_at`, `decided_by_employee_id`, `decision_note`.
+
+#### 58. `cod_handover_items`
+- **Domain Columns:** `handover_id` (FK -> `cod_handovers.id`), `cod_collection_id` (FK -> `cod_collections.id`), `amount_paisa`.
+
+#### 59. `canned_replies`
+- **Domain Columns:** `title` (UNIQUE), `category`, `body`, `is_active`.
+
+#### 60. `seasonal_surcharges`
+- **Domain Columns:** `name` (UNIQUE), `valid_from`, `valid_until`, `surcharge_type` (`FIXED`|`PERCENTAGE`), `value`, `applies_to_service_type_id`, `is_active`.
+
 ---
 
 ## 3. Total Schema Count Summary
 - Group A: 6
 - Group B: 6
-- Group C: 10
+- Group C: 11
 - Group D: 8
 - Group E: 11
-- Group F: 8
-- Group G: 7
-- **Total Relational Business Tables: Exactly 56**
+- Group F: 10
+- Group G: 8
+- **Total Relational Business Tables: Exactly 60**

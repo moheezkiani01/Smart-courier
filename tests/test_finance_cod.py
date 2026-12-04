@@ -56,6 +56,9 @@ def test_cod_collection_and_remittance(app):
 
         pending = collection.pending_remittance_paisa
         if pending > 0:
+            from app.extensions import db
+            collection.collection_status = "HANDED_OVER"
+            db.session.flush()
             remittance = FinanceService.remit_cod(
                 collection_id=collection.id,
                 amount_paisa=pending,
@@ -69,28 +72,17 @@ def test_cod_collection_and_remittance(app):
 
 
 def test_handover_cod_lifecycle(app):
-    """Verify handover_cod transitions COLLECTED -> HANDED_OVER and rejects invalid states."""
+    """Verify legacy direct one-click handover_cod is disabled in favor of CodHandoverService."""
     from app.extensions import db
 
     with app.app_context():
-        # Use existing collection and set to COLLECTED
         coll = CodCollection.query.filter_by(is_deleted=False).first()
         assert coll is not None
         coll.collection_status = "COLLECTED"
         db.session.commit()
-        coll_id = coll.id
 
-        # Handover to Finance
-        updated = FinanceService.handover_cod(collection_id=coll_id, actor_user_id=1)
-        assert updated.collection_status == "HANDED_OVER"
-
-        # Attempting second handover raises ValueError
-        with pytest.raises(ValueError, match="already been submitted"):
-            FinanceService.handover_cod(collection_id=coll_id, actor_user_id=1)
-
-        # Attempting nonexistent handover raises ValueError
-        with pytest.raises(ValueError, match="not found"):
-            FinanceService.handover_cod(collection_id=999999, actor_user_id=1)
+        with pytest.raises(ValueError, match="disabled"):
+            FinanceService.handover_cod(collection_id=coll.id, actor_user_id=1)
 
 
 def test_ui_gates_hide_403_actions_for_restricted_roles(client, app):

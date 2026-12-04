@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}COD Deposits Queue{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>COD Deposits (Driver &rarr; Finance)</h1>
+    <p>Review online bank/wallet receipts and cash handovers from your branch drivers.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('finance.cod_summary') }}" class="btn btn-outline-secondary">COD Reconciliation</a>
+    {% if caps.can_manage_cod %}
+    <a href="{{ url_for('finance.receive_cash') }}" class="btn btn-primary"><i class="bi bi-cash-coin me-1"></i>Receive Cash</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <ul class="nav nav-pills">
+    <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'pending' else '' }}" href="{{ url_for('finance.handovers', tab='pending', scope=show_scope) }}">Pending <span class="badge bg-light text-dark ms-1">{{ counts.pending }}</span></a></li>
+    <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'approved' else '' }}" href="{{ url_for('finance.handovers', tab='approved', scope=show_scope) }}">Approved <span class="badge bg-light text-dark ms-1">{{ counts.approved }}</span></a></li>
+    <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'rejected' else '' }}" href="{{ url_for('finance.handovers', tab='rejected', scope=show_scope) }}">Rejected <span class="badge bg-light text-dark ms-1">{{ counts.rejected }}</span></a></li>
+    <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'all' else '' }}" href="{{ url_for('finance.handovers', tab='all', scope=show_scope) }}">All <span class="badge bg-light text-dark ms-1">{{ counts.all }}</span></a></li>
+  </ul>
+  {% if tab == 'pending' and current_user.has_role('FINANCE_OFFICER') and not current_user.has_role('SUPER_ADMIN') %}
+  <div class="btn-group btn-group-sm">
+    <a href="{{ url_for('finance.handovers', tab='pending', scope='mine') }}" class="btn btn-outline-primary {{ 'active' if show_scope != 'branch' else '' }}">Addressed to Me</a>
+    <a href="{{ url_for('finance.handovers', tab='pending', scope='branch') }}" class="btn btn-outline-primary {{ 'active' if show_scope == 'branch' else '' }}">All Branch</a>
+  </div>
+  {% endif %}
+</div>
+
+<section class="panel">
+  <div class="table-responsive">
+    <table class="table table-clean mb-0">
+      <thead><tr><th>Deposit #</th><th>Driver</th><th>Branch</th><th>Method / Ref</th><th>To Officer</th><th>Submitted</th><th>Status</th><th class="text-end">Amount</th><th class="text-end">Action</th></tr></thead>
+      <tbody>
+        {% for h in handovers %}
+        {% set age_hours = ((now - h.submitted_at).total_seconds() // 3600)|int if h.submitted_at else 0 %}
+        <tr>
+          <td class="fw-semibold"><a href="{{ url_for('finance.handover_detail', handover_id=h.id) }}">{{ h.handover_number }}</a></td>
+          <td>{{ h.driver.employee.user.full_name if h.driver and h.driver.employee and h.driver.employee.user else 'Driver' }}</td>
+          <td class="small text-muted">{{ h.branch.city if h.branch else '' }}</td>
+          <td class="small">
+            <span class="badge bg-{{ 'dark' if h.method == 'ONLINE' else 'secondary' }}">{{ h.method }}</span>
+            {% if h.channel %} {{ h.channel }}{% endif %}
+            {% if h.reference_code %}<div class="font-monospace text-muted">{{ h.reference_code }}</div>{% endif %}
+          </td>
+          <td class="small">{{ h.pay_to.user.full_name if h.pay_to and h.pay_to.user else '—' }}</td>
+          <td class="small text-muted">
+            {{ format_datetime(h.submitted_at) }}
+            {% if h.handover_status == 'PENDING_APPROVAL' %}
+            <div><span class="badge {{ 'bg-danger' if age_hours >= 24 else 'bg-light text-dark border' }}">{{ age_hours }}h old</span></div>
+            {% endif %}
+          </td>
+          <td>
+            {% set tone = 'success' if h.handover_status == 'APPROVED' else ('danger' if h.handover_status == 'REJECTED' else ('secondary' if h.handover_status == 'CANCELLED' else 'warning text-dark')) %}
+            <span class="badge bg-{{ tone }}">{{ h.handover_status.replace('_', ' ') }}</span>
+          </td>
+          <td class="text-end fw-bold">{{ paisa_to_pkr(h.total_paisa) }}</td>
+          <td class="text-end"><a href="{{ url_for('finance.handover_detail', handover_id=h.id) }}" class="btn btn-sm btn-outline-primary">Review</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="text-center text-muted py-4">No deposits found in this queue.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

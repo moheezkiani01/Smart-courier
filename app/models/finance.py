@@ -105,6 +105,14 @@ class CodCollection(AuditMixin, db.Model):
     shipment = db.relationship("Shipment", foreign_keys=[shipment_id], back_populates="cod_collection")
     collected_by = db.relationship("Driver", foreign_keys=[collected_by_driver_id])
     remittances = db.relationship("CodRemittance", foreign_keys="CodRemittance.cod_collection_id", back_populates="cod_collection", cascade="all, delete-orphan")
+    handover_items = db.relationship("CodHandoverItem", foreign_keys="CodHandoverItem.cod_collection_id", back_populates="cod_collection")
+
+    @property
+    def latest_handover(self):
+        for it in sorted(self.handover_items, key=lambda x: x.id, reverse=True):
+            if it.handover and not it.handover.is_deleted and it.handover.handover_status != "CANCELLED":
+                return it.handover
+        return None
 
     @property
     def total_remitted_paisa(self):
@@ -131,6 +139,63 @@ class CodRemittance(AuditMixin, db.Model):
 
     cod_collection = db.relationship("CodCollection", foreign_keys=[cod_collection_id], back_populates="remittances")
     received_by = db.relationship("Employee", foreign_keys=[received_by_employee_id])
+
+
+class CodHandover(AuditMixin, db.Model):
+    """57. cod_handovers — A driver's deposit of collected COD to Finance (cash or online)."""
+    __tablename__ = "cod_handovers"
+    __table_args__ = (
+        db.CheckConstraint("total_paisa > 0", name="chk_handover_total_pos"),
+        db.CheckConstraint("method IN ('CASH','ONLINE')", name="chk_handover_method"),
+        db.CheckConstraint(
+            "handover_status IN ('PENDING_APPROVAL','APPROVED','REJECTED','CANCELLED')",
+            name="chk_handover_status",
+        ),
+        db.CheckConstraint("method = 'CASH' OR reference_code IS NOT NULL", name="chk_handover_online_ref"),
+        db.UniqueConstraint("channel", "reference_code", name="uq_handover_channel_ref"),
+    )
+
+    handover_number = db.Column(db.String(30), unique=True, nullable=True, index=True)
+    driver_id = db.Column(db.Integer, db.ForeignKey("drivers.id", ondelete="RESTRICT"), nullable=False)
+    branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="RESTRICT"), nullable=False)
+    method = db.Column(db.String(10), nullable=False)
+    channel = db.Column(db.String(30), nullable=True)
+    total_paisa = db.Column(db.Integer, nullable=False)
+    received_amount_paisa = db.Column(db.Integer, nullable=True)
+    pay_to_employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False)
+    reference_code = db.Column(db.String(60), nullable=True)
+    transferred_at = db.Column(db.DateTime, nullable=True)
+    sender_note = db.Column(db.String(120), nullable=True)
+    receipt_name = db.Column(db.String(255), nullable=True)
+    receipt_mime = db.Column(db.String(60), nullable=True)
+    receipt_blob = db.deferred(db.Column(db.LargeBinary, nullable=True))
+    handover_status = db.Column(db.String(20), default="PENDING_APPROVAL", nullable=False)
+    submitted_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    decided_at = db.Column(db.DateTime, nullable=True)
+    decided_by_employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="SET NULL"), nullable=True)
+    decision_note = db.Column(db.String(255), nullable=True)
+
+    driver = db.relationship("Driver", foreign_keys=[driver_id])
+    branch = db.relationship("Branch", foreign_keys=[branch_id])
+    pay_to = db.relationship("Employee", foreign_keys=[pay_to_employee_id])
+    decided_by = db.relationship("Employee", foreign_keys=[decided_by_employee_id])
+    items = db.relationship("CodHandoverItem", back_populates="handover", cascade="all, delete-orphan")
+
+
+class CodHandoverItem(AuditMixin, db.Model):
+    """58. cod_handover_items — Which COD collections a handover covers."""
+    __tablename__ = "cod_handover_items"
+    __table_args__ = (
+        db.CheckConstraint("amount_paisa > 0", name="chk_handover_item_amt_pos"),
+        db.UniqueConstraint("handover_id", "cod_collection_id", name="uq_handover_collection"),
+    )
+
+    handover_id = db.Column(db.Integer, db.ForeignKey("cod_handovers.id", ondelete="CASCADE"), nullable=False)
+    cod_collection_id = db.Column(db.Integer, db.ForeignKey("cod_collections.id", ondelete="RESTRICT"), nullable=False)
+    amount_paisa = db.Column(db.Integer, nullable=False)
+
+    handover = db.relationship("CodHandover", back_populates="items")
+    cod_collection = db.relationship("CodCollection", foreign_keys=[cod_collection_id], back_populates="handover_items")
 
 
 class Refund(AuditMixin, db.Model):

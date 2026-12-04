@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Seasonal &amp; Eid Surcharges{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Seasonal &amp; Eid Surcharges</h1>
+    <p>Configure temporary peak-season freight surcharges automatically shown on quotes and invoices.</p>
+  </div>
+  <a href="{{ url_for('catalog.rates') }}" class="btn btn-outline-secondary">Back to Rate Cards</a>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-5">
+    <section class="panel">
+      <div class="panel-head"><h2>Add surcharge</h2></div>
+      <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Name</label>
+          <input type="text" name="name" class="form-control" placeholder="e.g. Eid-ul-Fitr rush" required>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Valid From</label>
+            <input type="date" name="valid_from" class="form-control" required>
+          </div>
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Valid Until</label>
+            <input type="date" name="valid_until" class="form-control" required>
+          </div>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Type</label>
+            <select name="surcharge_type" class="form-select">
+              <option value="PERCENTAGE">Percentage (%)</option>
+              <option value="FIXED">Fixed (PKR)</option>
+            </select>
+          </div>
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Value (% or PKR)</label>
+            <input type="number" step="0.01" min="1" name="value" class="form-control" placeholder="10 or 50" required>
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Service Tier (Optional)</label>
+          <select name="service_type_id" class="form-select">
+            <option value="">All Service Types</option>
+            {% for svc in services %}
+            <option value="{{ svc.id }}">{{ svc.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary w-100">Save Surcharge</button>
+      </form>
+    </section>
+  </div>
+
+  <div class="col-lg-7">
+    <section class="panel">
+      <div class="panel-head"><h2>Configured surcharges</h2></div>
+      <div class="table-responsive">
+        <table class="table table-clean mb-0">
+          <thead><tr><th>Name</th><th>Window</th><th>Rule</th><th>Service</th><th>Status</th><th class="text-end">Action</th></tr></thead>
+          <tbody>
+            {% for s in surcharges %}
+            <tr>
+              <td class="fw-semibold">{{ s.name }}</td>
+              <td class="small text-muted">{{ s.valid_from.strftime('%d %b %Y') }} &ndash; {{ s.valid_until.strftime('%d %b %Y') }}</td>
+              <td class="fw-semibold">{% if s.surcharge_type == 'PERCENTAGE' %}{{ (s.value / 100)|round(1) }}%{% else %}{{ paisa_to_pkr(s.value) }}{% endif %}</td>
+              <td class="small">{{ s.service_type.name if s.service_type else 'All Services' }}</td>
+              <td><span class="badge bg-{{ 'success' if s.is_active else 'secondary' }}">{{ 'ACTIVE' if s.is_active else 'INACTIVE' }}</span></td>
+              <td class="text-end">
+                <form action="{{ url_for('catalog.toggle_surcharge', surcharge_id=s.id) }}" method="POST" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Disable' if s.is_active else 'Enable' }}</button>
+                </form>
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6" class="text-center text-muted py-4">No surcharges configured.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

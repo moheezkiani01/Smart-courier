@@ -11,6 +11,10 @@
         <p class="text-muted mb-0">Phone: {{ customer.phone }} | Email: {{ customer.email or 'N/A' }}</p>
     </div>
     <div class="d-flex gap-2">
+        {% if caps.can_book_shipment and customer.shipments %}
+        {% set last_ship = (customer.shipments|sort(attribute='id', reverse=True))[0] %}
+        <a href="{{ url_for('shipments.new', repeat=last_ship.id) }}" class="btn btn-outline-success btn-sm"><i class="bi bi-arrow-repeat me-1"></i>Repeat Last Shipment</a>
+        {% endif %}
         {% if caps.can_manage_customers or (caps.is_customer and current_user.customer and current_user.customer.id == customer.id) %}
         <a href="{{ url_for('customers.add_address', customer_id=customer.id) }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-geo-alt me-1"></i>Add Address</a>
         <a href="{{ url_for('customers.add_recipient', customer_id=customer.id) }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-person-plus me-1"></i>Add Recipient</a>
