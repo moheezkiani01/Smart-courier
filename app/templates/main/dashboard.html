@@ -31,6 +31,41 @@
       <div class="kpi-val">{{ failed }}</div><div class="kpi-hint">Need follow-up</div></div>
   </div>
 
+  <!-- Activity & status breakdown right below primary KPIs -->
+  <div class="row g-3 mb-3">
+    <div class="col-xl-7"><section class="panel h-100 mb-0">
+      <div class="panel-head"><h2>Shipment activity (7 days)</h2><span class="sc-period">7 Days</span></div>
+      <div class="sc-week-chart">
+        {% for day in weekly_activity %}
+        <div class="sc-week-day" title="{{ day.date }} — {{ day.value }} shipment(s)">
+          <span class="sc-bar-count">{{ day.value }}</span>
+          <div class="sc-bar-track"><div class="sc-bar" style="height: {{ day.height }}%"></div></div>
+          <small>{{ day.label }}</small>
+        </div>
+        {% endfor %}
+      </div>
+    </section></div>
+
+    <div class="col-xl-5"><section class="panel h-100 mb-0">
+      <div class="panel-head"><h2>Delivery status breakdown</h2></div>
+      {% set green_pct = (100 * delivered / total_shipments) if total_shipments else 0 %}
+      {% set blue_pct = (100 * in_transit / total_shipments) if total_shipments else 0 %}
+      {% set red_pct = (100 * failed / total_shipments) if total_shipments else 0 %}
+      {% set other = total_shipments - delivered - in_transit - failed %}
+      <div class="sc-status-layout">
+        <div class="sc-donut" style="--green-end: {{ green_pct }}%; --blue-end: {{ green_pct + blue_pct }}%; --red-end: {{ green_pct + blue_pct + red_pct }}%;" role="img" aria-label="{{ delivered }} delivered, {{ in_transit }} in transit, {{ failed }} failed, {{ other }} other">
+          <div><strong>{{ total_shipments }}</strong><small>Total</small></div>
+        </div>
+        <div class="sc-legend">
+          <div><span><b class="sc-dot sc-dot-green"></b>Delivered</span><strong>{{ delivered }}</strong></div>
+          <div><span><b class="sc-dot sc-dot-blue"></b>In Transit</span><strong>{{ in_transit }}</strong></div>
+          <div><span><b class="sc-dot sc-dot-red"></b>Failed</span><strong>{{ failed }}</strong></div>
+          <div><span><b class="sc-dot sc-dot-gray"></b>Booking / Pickup</span><strong>{{ other }}</strong></div>
+        </div>
+      </div>
+    </section></div>
+  </div>
+
   <!-- Row 2: role-scoped KPIs (always 4 uniform cards) -->
   <div class="kpi-grid">
     {% for c in row2_cards %}
@@ -143,40 +178,5 @@
       </table>
     </div>
   </section>
-
-  <!-- Activity & status breakdown -->
-  <div class="row g-3">
-    <div class="col-xl-7"><section class="panel h-100 mb-0">
-      <div class="panel-head"><h2>Shipment activity (7 days)</h2><span class="sc-period">7 Days</span></div>
-      <div class="sc-week-chart">
-        {% for day in weekly_activity %}
-        <div class="sc-week-day" title="{{ day.date }} — {{ day.value }} shipment(s)">
-          <span class="sc-bar-count">{{ day.value }}</span>
-          <div class="sc-bar-track"><div class="sc-bar" style="height: {{ day.height }}%"></div></div>
-          <small>{{ day.label }}</small>
-        </div>
-        {% endfor %}
-      </div>
-    </section></div>
-
-    <div class="col-xl-5"><section class="panel h-100 mb-0">
-      <div class="panel-head"><h2>Delivery status breakdown</h2></div>
-      {% set green_pct = (100 * delivered / total_shipments) if total_shipments else 0 %}
-      {% set blue_pct = (100 * in_transit / total_shipments) if total_shipments else 0 %}
-      {% set red_pct = (100 * failed / total_shipments) if total_shipments else 0 %}
-      {% set other = total_shipments - delivered - in_transit - failed %}
-      <div class="sc-status-layout">
-        <div class="sc-donut" style="--green-end: {{ green_pct }}%; --blue-end: {{ green_pct + blue_pct }}%; --red-end: {{ green_pct + blue_pct + red_pct }}%;" role="img" aria-label="{{ delivered }} delivered, {{ in_transit }} in transit, {{ failed }} failed, {{ other }} other">
-          <div><strong>{{ total_shipments }}</strong><small>Total</small></div>
-        </div>
-        <div class="sc-legend">
-          <div><span><b class="sc-dot sc-dot-green"></b>Delivered</span><strong>{{ delivered }}</strong></div>
-          <div><span><b class="sc-dot sc-dot-blue"></b>In Transit</span><strong>{{ in_transit }}</strong></div>
-          <div><span><b class="sc-dot sc-dot-red"></b>Failed</span><strong>{{ failed }}</strong></div>
-          <div><span><b class="sc-dot sc-dot-gray"></b>Booking / Pickup</span><strong>{{ other }}</strong></div>
-        </div>
-      </div>
-    </section></div>
-  </div>
 </div>
 {% endblock %}
