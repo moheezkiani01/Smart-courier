@@ -329,3 +329,57 @@ def test_sidebar_user_card_carries_full_name_title(client):
     html = res.data.decode("utf-8")
     assert 'title="Super Admin"' in html
     client.post("/auth/logout", follow_redirects=True)
+
+
+def _path_y_values(path):
+    """All y coordinates in an SVG path (the numbers after each comma)."""
+    return [float(v) for v in re.findall(r",(-?\d+(?:\.\d+)?)", path)]
+
+
+def test_chart_line_never_dips_below_zero():
+    """Regression: the bookings line must never go below the 0 baseline.
+
+    The old plain Catmull-Rom spline overshot between a 0 week and a busy
+    week, so the 90-day line dipped below 0 around 01 Nov and 15 Nov.
+    Control points are now clamped to each segment, so every point of the
+    line and area stays between the top of the plot and the baseline."""
+    from app.blueprints.main.routes import _sparkline_path, _svg_line_series
+
+    # Alternating empty / busy weeks, like the live 90-day series.
+    points = [
+        {"label": lab, "date": lab, "value": val}
+        for lab, val in zip(
+            ["25 Oct", "01 Nov", "08 Nov", "15 Nov", "22 Nov", "29 Nov",
+             "06 Dec", "13 Dec", "20 Dec", "27 Dec", "03 Jan", "10 Jan", "17 Jan"],
+            [0, 4, 0, 3, 0, 5, 0, 2, 0, 1, 0, 4, 0],
+        )
+    ]
+    series = _svg_line_series(points)
+    baseline = series["baseline_y"]
+    assert _path_y_values(series["path"])
+    assert max(_path_y_values(series["path"])) <= baseline + 0.05
+    assert max(_path_y_values(series["area"])) <= baseline + 0.05
+    assert min(_path_y_values(series["path"])) >= 14 - 0.05
+    assert all(d["y"] <= baseline for d in series["dots"])
+
+    # Sparklines use the same smoother: also never below their floor.
+    spark = _sparkline_path([0, 4, 0, 3, 0, 5, 0])
+    assert max(_path_y_values(spark)) <= 36 + 0.05
+
+
+def test_live_booking_charts_never_dip_below_zero(client):
+    """Every chart range embedded in the live admin page stays on or
+    above its 0 baseline."""
+    login_as(client, "admin@smartcourier.pk")
+    res = client.get("/")
+    assert res.status_code == 200
+    html = res.data.decode("utf-8")
+    match = re.search(r'<script type="application/json" id="booking-data">(.+?)</script>', html, re.S)
+    assert match is not None
+    charts = json.loads(match.group(1))
+    for days, series in charts.items():
+        baseline = series["baseline_y"]
+        assert max(_path_y_values(series["path"])) <= baseline + 0.05, days
+        assert max(_path_y_values(series["area"])) <= baseline + 0.05, days
+        assert all(d["y"] <= baseline for d in series["dots"]), days
+    client.post("/auth/logout", follow_redirects=True)

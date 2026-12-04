@@ -120,7 +120,13 @@ def _nice_max(value):
 
 
 def _smooth_path(points):
-    """Catmull-Rom spline through (x, y) points, returned as an SVG path."""
+    """Catmull-Rom spline through (x, y) points, returned as an SVG path.
+
+    Control points are clamped to the segment's own x/y range. Without
+    this, a plain Catmull-Rom curve overshoots: between a 0 week and a
+    busy week it dips below the 0 baseline (and above the top), so the
+    bookings line and the KPI sparklines drew below zero on the chart.
+    """
     if not points:
         return ""
     if len(points) == 1:
@@ -133,6 +139,10 @@ def _smooth_path(points):
         p3 = points[i + 2] if i + 2 < len(points) else p2
         c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
         c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        lo_x, hi_x = min(p1[0], p2[0]), max(p1[0], p2[0])
+        lo_y, hi_y = min(p1[1], p2[1]), max(p1[1], p2[1])
+        c1 = (min(max(c1[0], lo_x), hi_x), min(max(c1[1], lo_y), hi_y))
+        c2 = (min(max(c2[0], lo_x), hi_x), min(max(c2[1], lo_y), hi_y))
         d += f" C {c1[0]:.1f},{c1[1]:.1f} {c2[0]:.1f},{c2[1]:.1f} {p2[0]:.1f},{p2[1]:.1f}"
     return d
 
