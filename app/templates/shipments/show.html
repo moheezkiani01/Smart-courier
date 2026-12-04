@@ -198,5 +198,47 @@
         </div>
     </div>
     {% endif %}
+
+    <!-- Customer Delivery Feedback -->
+    {% if shipment.shipment_status == 'DELIVERED' %}
+    {% set is_owning_customer = (current_user.has_role('CUSTOMER') and not caps.is_staff and current_user.customer and current_user.customer.id == shipment.customer_id) %}
+    {% if is_owning_customer or shipment.feedback %}
+    <div class="col-12">
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <h5 class="card-title mb-0 h6 fw-bold"><i class="bi bi-star-fill text-warning me-2"></i>Customer Delivery Feedback</h5>
+                {% if shipment.feedback %}
+                <span class="badge bg-warning text-dark">{{ shipment.feedback.rating }} / 5 Stars</span>
+                {% endif %}
+            </div>
+            <div class="card-body">
+                {% if shipment.feedback and not is_owning_customer %}
+                    <p class="mb-1"><strong>Rating:</strong> {{ shipment.feedback.rating }} / 5</p>
+                    <p class="mb-0 text-muted">{{ shipment.feedback.comment or 'No written comment.' }}</p>
+                {% elif is_owning_customer %}
+                    <form method="POST" action="{{ url_for('shipments.submit_feedback', shipment_id=shipment.id) }}" class="row g-3 align-items-end">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold" for="feedback-rating">Rating (1–5)</label>
+                            <select id="feedback-rating" name="rating" class="form-select" required>
+                                {% for star in [5, 4, 3, 2, 1] %}
+                                <option value="{{ star }}" {% if shipment.feedback and shipment.feedback.rating == star %}selected{% endif %}>{{ star }} Star{{ 's' if star > 1 else '' }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="feedback-comment">Comment (optional)</label>
+                            <input id="feedback-comment" type="text" name="comment" maxlength="500" class="form-control" value="{{ shipment.feedback.comment if shipment.feedback and shipment.feedback.comment else '' }}" placeholder="Share your delivery experience...">
+                        </div>
+                        <div class="col-md-3">
+                            <button type="submit" class="btn btn-primary w-100">{{ 'Update Feedback' if shipment.feedback else 'Submit Feedback' }}</button>
+                        </div>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+    {% endif %}
 </div>
 {% endblock %}

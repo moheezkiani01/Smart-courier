@@ -20,14 +20,14 @@ def test_guest_root_redirects_to_login(client):
     # Following redirect renders login page without loop
     follow_res = client.get(res.headers["Location"])
     assert follow_res.status_code == 200
-    assert "lx-page" in follow_res.data.decode("utf-8")
+    assert 'class="lg"' in follow_res.data.decode("utf-8")
 
 def test_authenticated_user_accesses_dashboard_without_redirect_loop(client):
     """Authenticated user visiting '/' renders dashboard directly."""
     login_as(client, "admin@smartcourier.pk")
     res = client.get("/", follow_redirects=False)
     assert res.status_code == 200
-    assert "Operational Overview" in res.data.decode("utf-8")
+    assert "Operations Overview" in res.data.decode("utf-8")
     client.post("/auth/logout", follow_redirects=True)
 
 def test_logout_redirects_to_login_with_flash(client):
@@ -44,7 +44,7 @@ def test_logout_redirects_to_login_with_flash(client):
     assert login_page.status_code == 200
     html = login_page.data.decode("utf-8")
     assert "signed out successfully" in html
-    assert "lx-page" in html
+    assert 'class="lg"' in html
 
 def test_cache_control_headers_on_private_pages(client):
     """Authenticated responses must set Cache-Control: no-cache, no-store."""

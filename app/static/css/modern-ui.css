@@ -250,24 +250,7 @@ main {
 .sc-quick > i:last-child { color: #9aa7ba; margin-left: auto; }
 .sc-quick span { display: block; } .sc-quick strong { display: block; font-size: .84rem; } .sc-quick small { display: block; color: var(--smart-muted); font-size: .74rem; }
 
-/* Sidebar styling & single natural document scroll */
-.sidebar {
-    background: linear-gradient(180deg, #082b62, #0a3e89) !important;
-}
-.sidebar .nav-link {
-    color: #cedcf3 !important;
-    border-radius: 8px;
-    font-size: .88rem;
-    padding: .5rem 1rem;
-}
-.sidebar .nav-link:hover,
-.sidebar .nav-link.active {
-    color: #fff !important;
-    background: rgba(255,255,255,.15) !important;
-}
-.sidebar .section-header {
-    color: #a8c0e7 !important;
-}
+/* Charts use single clean document scroll */
 
 /* Responsive viewports: single clean scrollbar, no independent side scroll */
 @media (max-width: 992px) {

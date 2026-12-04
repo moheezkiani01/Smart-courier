@@ -1,0 +1,27 @@
+.app-main:has(.lg){padding:0}
+.lg{display:grid;grid-template-columns:5fr 6fr;min-height:calc(100vh - 110px)}
+.lg-brand{background:linear-gradient(160deg,#0b2450,#134cb5);color:#fff;padding:64px 56px;display:flex;flex-direction:column;justify-content:center;gap:14px}
+.lg-logo{font-size:1.5rem;font-weight:800}.lg-logo span{color:#ffb020}
+.lg-brand h1{font-size:2rem;font-weight:700;margin:24px 0 0;line-height:1.2}
+.lg-brand p{color:#cbd8f2;max-width:380px;margin:0;font-size:1rem}
+.lg-form{display:flex;align-items:center;justify-content:center;padding:24px;background:#f4f6fb}
+.lg-card{width:100%;max-width:400px;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:28px}
+.lg-card h2{font-size:1.4rem;font-weight:700;margin:0}.lg-sub{color:#64748b;margin:4px 0 16px}
+.lg-label{display:block;font-size:.85rem;font-weight:600;margin:12px 0 6px}
+.lg-input{width:100%;height:42px;border:1px solid #cbd5e1;border-radius:8px;padding:0 12px;font-size:.95rem;background:#fff}
+.lg-input:focus{outline:0;border-color:#1259d9;box-shadow:0 0 0 3px rgba(18,89,217,.15)}
+.lg-help{font-size:.78rem;color:#64748b;margin-top:4px}
+.lg-tag{font-size:.68rem;background:#fff4e0;color:#9a5b00;border-radius:4px;padding:1px 6px;margin-left:6px;font-weight:700}
+.lg-err{color:#dc2626;font-size:.8rem;margin-top:4px}
+.lg-pw{position:relative}.lg-pw button{position:absolute;right:6px;top:4px;height:34px;width:34px;border:0;background:none;color:#64748b;cursor:pointer}
+.lg-check{display:flex;gap:8px;align-items:center;font-size:.88rem;color:#475569;margin:12px 0}
+.lg-btn{width:100%;height:44px;border:0;border-radius:8px;background:#1259d9;color:#fff;font-weight:600;cursor:pointer}
+.lg-btn:hover{background:#0b48b3}
+.lg-btn-ghost{display:block;text-align:center;margin-top:10px;height:42px;line-height:40px;border:1px solid #cbd5e1;border-radius:8px;color:#1259d9;font-weight:600;text-decoration:none}
+.lg-btn-ghost:hover{background:#f1f5ff}
+.lg-or{display:flex;align-items:center;gap:10px;margin:18px 0 10px;color:#94a3b8;font-size:.72rem;text-transform:uppercase;letter-spacing:.1em}
+.lg-or:before,.lg-or:after{content:"";flex:1;height:1px;background:#e2e8f0}
+.lg-track{display:flex;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden}
+.lg-track input{flex:1;border:0;height:42px;padding:0 12px;outline:0}
+.lg-track button{width:46px;border:0;background:#ffb020;color:#fff;cursor:pointer}
+@media(max-width:860px){.lg{grid-template-columns:1fr}.lg-brand{display:none}.lg-form{min-height:calc(100vh - 110px)}}

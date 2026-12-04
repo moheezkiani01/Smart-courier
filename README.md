@@ -8,7 +8,7 @@ Developed for **Web Engineering (CSE601330)** according to the authoritative **F
 
 ## Key Highlights & Architectural Features
 
-- **Relational Scope:** **Exactly 55 fully interconnected SQLAlchemy business tables** (surpassing the rubric requirement of 40).
+- **Relational Scope:** **Exactly 56 fully interconnected SQLAlchemy business tables** (surpassing the rubric requirement of 40), including `customer_feedback` (#56).
 - **Relational Integrity:** SQLite foreign key enforcement enabled on every connection via connection listener (`PRAGMA foreign_keys = ON`). Zero foreign key violations.
 - **Universal Audit Trail & Lifecycle:** Every business table inherits 9 universal audit columns from `AuditMixin` (`id`, `is_deleted`, `created_at`, `created_by`, `updated_at`, `updated_by`, `status`, `deleted_at`, `deleted_by`).
 - **Precision Money & Weight:** Monetary values stored as integer Paisa (1 PKR = 100 Paisa) to eliminate floating-point drift. Weights stored in integer grams.
@@ -19,7 +19,7 @@ Developed for **Web Engineering (CSE601330)** according to the authoritative **F
 
 ---
 
-## 55 Relational Database Tables Inventory
+## 56 Relational Database Tables Inventory
 
 | Domain Group | Count | Tables |
 |---|---|---|
@@ -29,8 +29,8 @@ Developed for **Web Engineering (CSE601330)** according to the authoritative **F
 | **D. Shipment Booking** | 8 | `shipments`, `shipment_items`, `shipment_addresses`, `shipment_services`, `shipment_documents`, `pickup_requests`, `pickup_assignments`, `shipment_status_history` |
 | **E. Dispatch & Delivery** | 11 | `routes`, `route_stops`, `hub_transfers`, `shipment_scans`, `tracking_events`, `delivery_attempts`, `delivery_proofs`, `delivery_exceptions`, `vehicles`, `drivers`, `vehicle_assignments` |
 | **F. Finance & Payments** | 8 | `invoices`, `invoice_items`, `payments`, `cod_collections`, `cod_remittances`, `refunds`, `discounts`, `shipment_discounts` |
-| **G. Support & Auditing** | 6 | `support_tickets`, `ticket_messages`, `notifications`, `notification_templates`, `audit_logs`, `app_settings` |
-| **Total Business Models** | **55** | **All 55 tables connected via explicit primary & foreign keys** |
+| **G. Support & Auditing** | 7 | `support_tickets`, `ticket_messages`, `notifications`, `notification_templates`, `audit_logs`, `app_settings`, `customer_feedback` |
+| **Total Business Models** | **56** | **All 56 tables connected via explicit primary & foreign keys** |
 
 ---
 
@@ -88,7 +88,7 @@ run.bat
 ```
 - Automatically detects and verifies `.venv` and required libraries.
 - Inspects SQLite database (`instance/courier.sqlite3`); safely applies pending migrations without overwriting existing data.
-- Executes automated schema check confirming 55 relational business tables.
+- Executes automated schema check confirming 56 relational business tables.
 - Automatically launches your default web browser to `http://127.0.0.1:5000/`.
 - Starts the Flask development server and keeps terminal open with live operational logs.
 
@@ -123,10 +123,14 @@ python -c "from app import create_app; from app.extensions import db; app = crea
 python scripts/verify_schema.py
 ```
 
-### 3. Seed Demo Data
+### 3. Seed Demo Data & Branch Staff
 ```bash
 flask --app run.py seed-demo
+flask --app run.py seed-viva-full --confirm
+flask --app run.py seed-branch-staff
+python scripts/table_row_counts.py
 ```
+This seeds all 56 tables (including 3 branch managers — Lahore, Karachi, Islamabad — and per-branch operational staff with branch-scoped isolation).
 
 ### 4. Run Automated Test Suite
 ```bash

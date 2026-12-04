@@ -55,9 +55,9 @@ def test_operational_dashboard_render(client):
     login_as(client, "admin@smartcourier.pk")
     res = client.get("/")
     assert res.status_code == 200
-    assert b"Operational Overview" in res.data
-    assert b"Total Bookings" in res.data
-    assert b"In Transit" in res.data
+    assert b"Operations Overview" in res.data
+    assert b"Total shipments" in res.data
+    assert b"In transit" in res.data
 
 def test_catalog_rate_calculator_route(client):
     """Verify rate calculator view loads correctly."""

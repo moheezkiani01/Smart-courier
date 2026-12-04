@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Schema Verification Script for Smart Courier & Parcel Delivery Management System.
-Verifies all 55 SQLAlchemy business tables, audit mixin columns, SQLite foreign key enforcement,
+Verifies all 56 SQLAlchemy business tables, audit mixin columns, SQLite foreign key enforcement,
 and integrity constraints.
 """
 import os
@@ -70,13 +70,14 @@ EXPECTED_TABLES = [
     "refunds",
     "discounts",
     "shipment_discounts",
-    # Group G: Support & Auditing (6)
+    # Group G: Support & Auditing (7)
     "support_tickets",
     "ticket_messages",
     "notifications",
     "notification_templates",
     "audit_logs",
     "app_settings",
+    "customer_feedback",
 ]
 
 REQUIRED_AUDIT_COLUMNS = {
@@ -124,7 +125,7 @@ def verify_schema(app, db):
             db_tables = set(inspector.get_table_names())
             # Filter out alembic_version if present
             business_tables = [t for t in db_tables if t != "alembic_version"]
-            print(f"[*] Database Business Tables Found: {len(business_tables)} / 55")
+            print(f"[*] Database Business Tables Found: {len(business_tables)} / 56")
 
             missing_tables = set(EXPECTED_TABLES) - set(business_tables)
             if missing_tables:
@@ -147,7 +148,7 @@ def verify_schema(app, db):
                     print(f"    {table_name}: {missing}")
                 return False
 
-            print("[+] All 55 business tables verified successfully with all audit columns!")
+            print("[+] All 56 business tables verified successfully with all audit columns!")
             print("=" * 70)
             return True
 

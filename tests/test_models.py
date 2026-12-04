@@ -2,7 +2,7 @@ from app.extensions import db
 from app.models.base import AuditMixin
 from app.models.organization import Branch
 
-EXPECTED_55_TABLES = [
+EXPECTED_56_TABLES = [
     # Group A: Authentication & Access Control (6)
     "users", "roles", "permissions", "user_roles", "role_permissions", "login_sessions",
     # Group B: Organization & Employees (6)
@@ -21,9 +21,9 @@ EXPECTED_55_TABLES = [
     # Group F: Finance & Payments (8)
     "invoices", "invoice_items", "payments", "cod_collections", "cod_remittances",
     "refunds", "discounts", "shipment_discounts",
-    # Group G: Support & Auditing (6)
+    # Group G: Support & Auditing (7)
     "support_tickets", "ticket_messages", "notifications", "notification_templates",
-    "audit_logs", "app_settings"
+    "audit_logs", "app_settings", "customer_feedback"
 ]
 
 REQUIRED_AUDIT_COLUMNS = {
@@ -31,16 +31,16 @@ REQUIRED_AUDIT_COLUMNS = {
     "status", "deleted_at", "deleted_by"
 }
 
-def test_exact_55_business_tables_registered(app):
-    """Ensure exactly 55 business tables exist in SQLAlchemy metadata."""
+def test_exact_56_business_tables_registered(app):
+    """Ensure exactly 56 business tables exist in SQLAlchemy metadata."""
     metadata_tables = set(db.metadata.tables.keys())
-    for expected_table in EXPECTED_55_TABLES:
+    for expected_table in EXPECTED_56_TABLES:
         assert expected_table in metadata_tables, f"Missing expected table: {expected_table}"
-    assert len(EXPECTED_55_TABLES) == 55
+    assert len(EXPECTED_56_TABLES) == 56
 
 def test_all_models_inherit_universal_audit_columns(app):
-    """Verify all 55 business tables implement the 9 universal audit fields."""
-    for table_name in EXPECTED_55_TABLES:
+    """Verify all 56 business tables implement the 9 universal audit fields."""
+    for table_name in EXPECTED_56_TABLES:
         table = db.metadata.tables[table_name]
         cols = {col.name for col in table.columns}
         missing = REQUIRED_AUDIT_COLUMNS - cols

@@ -4,7 +4,8 @@ from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.support import support_bp
 from app.security.rbac import roles_required
-from app.models.support import SupportTicket, TicketMessage, Notification, AppSetting
+from app.security.scope import is_super, my_branch_ids, scope_by_branch, scope_customers, require_any_branch
+from app.models.support import SupportTicket, TicketMessage, Notification, AppSetting, CustomerFeedback
 from app.models.shipments import Shipment
 from app.models.catalog import Customer
 from app.forms.support_forms import TicketForm, TicketReplyForm
@@ -30,11 +31,13 @@ def tickets():
             query = query.filter(SupportTicket.shipment_id.in_(route_ship_ids) if route_ship_ids else SupportTicket.id == -1)
         else:
             query = query.filter(SupportTicket.id == -1)
-    elif current_user.has_role("BRANCH_MANAGER") and not current_user.has_role("SUPER_ADMIN"):
-        branch_id = current_user.employee.primary_branch_id if hasattr(current_user, "employee") and current_user.employee else None
-        if branch_id:
+    elif not is_super():
+        ids = my_branch_ids()
+        if not ids:
+            query = query.filter(SupportTicket.shipment_id == None)
+        else:
             query = query.outerjoin(Shipment, SupportTicket.shipment_id == Shipment.id).filter(
-                (Shipment.origin_branch_id == branch_id) | (Shipment.destination_branch_id == branch_id) | (SupportTicket.shipment_id == None)
+                (Shipment.origin_branch_id.in_(ids)) | (Shipment.destination_branch_id.in_(ids)) | (SupportTicket.shipment_id == None)
             )
 
     if q:
@@ -49,16 +52,20 @@ def tickets():
 @login_required
 def new_ticket():
     form = TicketForm()
-    is_customer = current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN")
-    customers = Customer.query.filter_by(is_deleted=False).all()
-
+    is_customer = current_user.has_role("CUSTOMER") and not is_super()
     if is_customer and hasattr(current_user, "customer") and current_user.customer:
         form.customer_id.choices = [(current_user.customer.id, current_user.customer.full_name)]
         form.customer_id.data = current_user.customer.id
         shipments = Shipment.query.filter_by(customer_id=current_user.customer.id, is_deleted=False).all()
+        customers = [current_user.customer]
     else:
+        customers = scope_customers(Customer.query.filter_by(is_deleted=False)).all()
         form.customer_id.choices = [(c.id, f"{c.full_name} ({c.customer_code})") for c in customers]
-        shipments = Shipment.query.filter_by(is_deleted=False).order_by(Shipment.booked_at.desc()).limit(30).all()
+        shipments = scope_by_branch(
+            Shipment.query.filter_by(is_deleted=False),
+            Shipment.origin_branch_id,
+            Shipment.destination_branch_id,
+        ).order_by(Shipment.booked_at.desc()).limit(30).all()
 
     form.shipment_id.choices = [(0, "None / General Inconvenience")] + [(s.id, f"{s.tracking_number} — {s.shipment_status}") for s in shipments]
 
@@ -115,6 +122,8 @@ def ticket_detail(ticket_id):
         ).first() is not None
         if not is_assigned:
             abort(403)
+    elif ticket.shipment:
+        require_any_branch(ticket.shipment.origin_branch_id, ticket.shipment.destination_branch_id)
 
     reply_form = TicketReplyForm()
     if reply_form.validate_on_submit():
@@ -157,6 +166,8 @@ def close_ticket(ticket_id):
     else:
         if not (current_user.has_role("SUPER_ADMIN") or current_user.has_role("SUPPORT_AGENT") or current_user.has_role("BRANCH_MANAGER")):
             abort(403)
+        if ticket.shipment:
+            require_any_branch(ticket.shipment.origin_branch_id, ticket.shipment.destination_branch_id)
 
     try:
         SupportService.close_ticket(ticket_id=ticket.id, actor_user_id=current_user.id)
@@ -174,3 +185,17 @@ def notifications():
         query = query.filter_by(customer_id=current_user.customer.id)
     notifs = query.order_by(Notification.created_for_event_at.desc()).limit(50).all()
     return render_template("support/notifications.html", notifications=notifs)
+
+
+@support_bp.route("/feedback", methods=["GET"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "SUPPORT_AGENT")
+def feedback_list():
+    query = scope_by_branch(
+        CustomerFeedback.query.join(Shipment, CustomerFeedback.shipment_id == Shipment.id)
+        .filter(CustomerFeedback.is_deleted == False),
+        Shipment.origin_branch_id,
+        Shipment.destination_branch_id,
+    )
+    items = query.order_by(CustomerFeedback.submitted_at.desc()).all()
+    return render_template("support/feedback.html", feedbacks=items)

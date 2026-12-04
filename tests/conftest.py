@@ -16,7 +16,13 @@ def app():
         seed_all()
         yield test_app
         db.session.remove()
-        db.drop_all()
+        if db.engine.dialect.name == "sqlite":
+            with db.engine.connect() as conn:
+                conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+                db.metadata.drop_all(bind=conn)
+                conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+        else:
+            db.drop_all()
 
 @pytest.fixture
 def client(app):

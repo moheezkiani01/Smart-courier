@@ -4,6 +4,7 @@ from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.customers import customers_bp
 from app.security.rbac import roles_required
+from app.security.scope import is_super, scope_customers
 from app.models.catalog import (
     Customer,
     CustomerAddress,
@@ -26,7 +27,7 @@ from app.utils.helpers import generate_customer_code
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "BOOKING_AGENT", "SUPPORT_AGENT")
 def index():
     q = request.args.get("q", "").strip()
-    query = Customer.query.filter_by(is_deleted=False)
+    query = scope_customers(Customer.query.filter_by(is_deleted=False))
     if q:
         query = query.filter(
             (Customer.full_name.contains(q)) |
@@ -63,8 +64,11 @@ def new_customer():
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "BOOKING_AGENT", "SUPPORT_AGENT", "CUSTOMER")
 def show(customer_id):
     customer = Customer.query.filter_by(id=customer_id, is_deleted=False).first_or_404()
-    if current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN"):
+    if current_user.has_role("CUSTOMER") and not is_super():
         if not (current_user.customer and current_user.customer.id == customer_id):
+            abort(403)
+    elif not is_super():
+        if not scope_customers(Customer.query.filter_by(id=customer_id, is_deleted=False)).first():
             abort(403)
     return render_template("customers/show.html", customer=customer)
 
@@ -73,6 +77,9 @@ def show(customer_id):
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "BOOKING_AGENT")
 def edit_customer(customer_id):
     customer = Customer.query.filter_by(id=customer_id, is_deleted=False).first_or_404()
+    if not is_super():
+        if not scope_customers(Customer.query.filter_by(id=customer_id, is_deleted=False)).first():
+            abort(403)
     form = CustomerForm(obj=customer)
     if form.validate_on_submit():
         customer.full_name = form.full_name.data.strip()
@@ -91,6 +98,9 @@ def edit_customer(customer_id):
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER")
 def deactivate(customer_id):
     customer = Customer.query.filter_by(id=customer_id, is_deleted=False).first_or_404()
+    if not is_super():
+        if not scope_customers(Customer.query.filter_by(id=customer_id, is_deleted=False)).first():
+            abort(403)
     customer.soft_delete(user_id=current_user.id)
     log_audit("DEACTIVATE_CUSTOMER", "Customer", customer.id, user_id=current_user.id)
     db.session.commit()
@@ -102,8 +112,11 @@ def deactivate(customer_id):
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "BOOKING_AGENT", "CUSTOMER")
 def add_address(customer_id):
     customer = Customer.query.filter_by(id=customer_id, is_deleted=False).first_or_404()
-    if current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN"):
+    if current_user.has_role("CUSTOMER") and not is_super():
         if not (current_user.customer and current_user.customer.id == customer_id):
+            abort(403)
+    elif not is_super():
+        if not scope_customers(Customer.query.filter_by(id=customer_id, is_deleted=False)).first():
             abort(403)
     form = CustomerAddressForm()
     zones = ServiceZone.query.filter_by(is_deleted=False).all()
@@ -130,8 +143,11 @@ def add_address(customer_id):
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "BOOKING_AGENT", "CUSTOMER")
 def add_recipient(customer_id):
     customer = Customer.query.filter_by(id=customer_id, is_deleted=False).first_or_404()
-    if current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN"):
+    if current_user.has_role("CUSTOMER") and not is_super():
         if not (current_user.customer and current_user.customer.id == customer_id):
+            abort(403)
+    elif not is_super():
+        if not scope_customers(Customer.query.filter_by(id=customer_id, is_deleted=False)).first():
             abort(403)
     form = RecipientProfileForm()
     zones = ServiceZone.query.filter_by(is_deleted=False).all()

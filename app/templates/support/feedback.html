@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Customer Feedback{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h2 class="h3 mb-0">Customer Delivery Feedback</h2>
+        <p class="text-muted mb-0">Post-delivery customer ratings and comments scoped to your branch operations.</p>
+    </div>
+</div>
+
+<div class="card shadow-sm border-0">
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Tracking #</th>
+                        <th>Customer</th>
+                        <th>Route</th>
+                        <th>Rating</th>
+                        <th>Comment</th>
+                        <th>Submitted</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for fb in feedbacks %}
+                    <tr>
+                        <td><a href="{{ url_for('shipments.show', shipment_id=fb.shipment_id) }}" class="fw-semibold text-decoration-none">{{ fb.shipment.tracking_number }}</a></td>
+                        <td>{{ fb.customer.full_name }}</td>
+                        <td><small>{{ fb.shipment.origin_branch.city }} &rarr; {{ fb.shipment.destination_branch.city if fb.shipment.destination_branch else '—' }}</small></td>
+                        <td><span class="badge bg-warning text-dark">{{ fb.rating }} / 5</span></td>
+                        <td>{{ fb.comment or '—' }}</td>
+                        <td class="text-muted small">{{ format_datetime(fb.submitted_at) }}</td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="6" class="text-center py-4 text-muted">No customer feedback submitted yet.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

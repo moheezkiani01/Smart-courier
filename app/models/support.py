@@ -111,3 +111,24 @@ class AppSetting(AuditMixin, db.Model):
 
     def __repr__(self):
         return f"<AppSetting key='{self.setting_key}'>"
+
+
+class CustomerFeedback(AuditMixin, db.Model):
+    """56. customer_feedback — Customer rating and comment after delivery."""
+    __tablename__ = "customer_feedback"
+    __table_args__ = (
+        db.CheckConstraint("rating BETWEEN 1 AND 5", name="chk_feedback_rating"),
+        db.UniqueConstraint("shipment_id", name="uq_feedback_shipment"),
+    )
+
+    shipment_id = db.Column(db.Integer, db.ForeignKey("shipments.id", ondelete="CASCADE"), nullable=False)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False)
+    rating = db.Column(db.Integer, nullable=False)
+    comment = db.Column(db.String(500), nullable=True)
+    submitted_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    shipment = db.relationship("Shipment", foreign_keys=[shipment_id])
+    customer = db.relationship("Customer", foreign_keys=[customer_id])
+
+    def __repr__(self):
+        return f"<CustomerFeedback shipment={self.shipment_id} rating={self.rating}>"

@@ -375,4 +375,16 @@ def register_commands(app):
             click.echo(f"{idx:<3} {s['role_name']:<17} {s['target_email']:<32} {ex_str:<8} {s['status']:<10} {hr_str}")
         click.echo("=" * 95 + "\n")
 
+    @app.cli.command("seed-branch-staff")
+    @with_appcontext
+    def seed_branch_staff_command():
+        """Idempotently seed Karachi & Islamabad branch managers, staff, drivers, and vehicles."""
+        from app.services.branch_staff_seed_service import seed_branch_staff
+        stats = seed_branch_staff()
+        click.echo(
+            f"[+] Branch staff seeded: users={stats['users_created']}, "
+            f"employees={stats['employees_created']}, drivers={stats['drivers_created']}, "
+            f"vehicles={stats['vehicles_created']}"
+        )
+
 

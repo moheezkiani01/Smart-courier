@@ -132,6 +132,7 @@ def test_cleanup_three_bookings_scoped_and_safe(app):
 
 def test_dashboard_displays_three_demo_bookings(client, app):
     """Verify demo customer dashboard displays the 3 demo bookings table."""
+    client.post("/auth/logout", follow_redirects=True)
     with app.app_context():
         seed_three_bookings(dry_run=False)
         demo_user = User.query.filter_by(email="demo.merchant@smartcourier.pk").first()

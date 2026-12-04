@@ -24,20 +24,19 @@ def test_a01_sidebar_navigation_filtered_by_role(client):
     login_as(client, "driver1@smartcourier.pk")
     res = client.get("/")
     assert res.status_code == 200
-    assert b"Driver Workspace" in res.data
+    assert b"My Runs" in res.data
     assert b"Hub Scans" not in res.data
-    assert b"COD Reconciliation" not in res.data
-    assert b"Rate Cards &amp; Rules" not in res.data
-    assert b"Staff &amp; RBAC" not in res.data
+    assert b"/finance/cod" not in res.data
+    assert b"Rate Cards" not in res.data
+    assert b"Staff" not in res.data
 
     # Customer should not see staff-only modules
     login_as(client, "customer@smartcourier.pk")
     res = client.get("/")
     assert res.status_code == 200
-    assert b"Driver Workspace" not in res.data
+    assert b"My Runs" not in res.data
     assert b"Hub Scans" not in res.data
-    assert b"Dispatch Routes" not in res.data
-    assert b"Staff &amp; RBAC" not in res.data
+    assert b"Routes" not in res.data
     assert b"Audit Logs" not in res.data
     client.post("/auth/logout", follow_redirects=True)
 
@@ -48,8 +47,8 @@ def test_a02_dashboard_kpis_scoped_for_customer(client):
     assert res.status_code == 200
     assert b"Courier Shipping Revenue" not in res.data
     assert b"Pending Merchant COD" not in res.data
-    assert b"Outstanding Balance Due" in res.data
-    assert b"My Support Tickets" in res.data
+    assert b"Balance due" in res.data
+    assert b"My tickets" in res.data
     client.post("/auth/logout", follow_redirects=True)
 
 def test_a03_hub_transfer_rejects_booked_shipment(app):

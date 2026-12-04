@@ -57,7 +57,7 @@
                                 <div class="invalid-feedback">{{ error }}</div>
                             {% endfor %}
                         </div>
-                        <div class="col-md-6 mb-3">
+                        <div class="col-md-6 mb-3" id="branch-field-wrap">
                             {{ form.primary_branch_id.label(class="form-label fw-semibold") }}
                             {{ form.primary_branch_id(class="form-select" + (" is-invalid" if form.primary_branch_id.errors else "")) }}
                             {% for error in form.primary_branch_id.errors %}
@@ -66,7 +66,7 @@
                         </div>
                     </div>
 
-                    <div class="row">
+                    <div class="row" id="staff-employment-fields">
                         <div class="col-md-4 mb-3">
                             {{ form.employee_no.label(class="form-label fw-semibold") }}
                             {{ form.employee_no(class="form-control" + (" is-invalid" if form.employee_no.errors else ""), placeholder="e.g. EMP-101") }}
@@ -90,6 +90,23 @@
                         </div>
                     </div>
 
+                    <div class="row" id="driver-license-fields" style="display: none;">
+                        <div class="col-md-6 mb-3">
+                            {{ form.license_number.label(class="form-label fw-semibold") }}
+                            {{ form.license_number(class="form-control" + (" is-invalid" if form.license_number.errors else ""), placeholder="e.g. LHR-DL-2019-45678") }}
+                            {% for error in form.license_number.errors %}
+                                <div class="invalid-feedback">{{ error }}</div>
+                            {% endfor %}
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            {{ form.license_expires_on.label(class="form-label fw-semibold") }}
+                            {{ form.license_expires_on(class="form-control" + (" is-invalid" if form.license_expires_on.errors else "")) }}
+                            {% for error in form.license_expires_on.errors %}
+                                <div class="invalid-feedback">{{ error }}</div>
+                            {% endfor %}
+                        </div>
+                    </div>
+
                     <div class="d-flex justify-content-end gap-2 mt-4">
                         <a href="{{ url_for('admin.users') }}" class="btn btn-light">Cancel</a>
                         {{ form.submit(class="btn btn-primary px-4") }}
@@ -99,4 +116,31 @@
         </div>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const roleSelect = document.getElementById('{{ form.role_code.id }}');
+    const driverFields = document.getElementById('driver-license-fields');
+    const staffFields = document.getElementById('staff-employment-fields');
+    const branchWrap = document.getElementById('branch-field-wrap');
+    const licenseInput = document.getElementById('{{ form.license_number.id }}');
+    const expiryInput = document.getElementById('{{ form.license_expires_on.id }}');
+
+    function toggleDriverFields() {
+        const val = roleSelect ? roleSelect.value : '';
+        const isDriver = val === 'DRIVER';
+        const isCustomer = val === 'CUSTOMER';
+        if (driverFields) driverFields.style.display = isDriver ? 'flex' : 'none';
+        if (staffFields) staffFields.style.display = isCustomer ? 'none' : 'flex';
+        if (branchWrap) branchWrap.style.display = isCustomer ? 'none' : 'block';
+        if (licenseInput) licenseInput.required = isDriver;
+        if (expiryInput) expiryInput.required = isDriver;
+    }
+
+    if (roleSelect) {
+        roleSelect.addEventListener('change', toggleDriverFields);
+        toggleDriverFields();
+    }
+});
+</script>
 {% endblock %}

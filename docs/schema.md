@@ -1,6 +1,6 @@
 # Smart Courier & Parcel Delivery Management System — Database Schema Specification
 
-This document provides the authoritative inventory and technical specification for all **55 relational SQLAlchemy business tables** in the Smart Courier system.
+This document provides the authoritative inventory and technical specification for all **56 relational SQLAlchemy business tables** in the Smart Courier system.
 
 ---
 
@@ -527,7 +527,7 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 
 ---
 
-### Group G: Support, Notifications & Auditing (6 Tables, #50–55)
+### Group G: Support, Notifications & Auditing (7 Tables, #50–56)
 
 #### 50. `support_tickets`
 - **Domain Columns:**
@@ -589,6 +589,14 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
   - `value_json`: `TEXT`, NOT NULL
   - `description`: `VARCHAR(255)`, NULLABLE
 
+#### 56. `customer_feedback`
+- **Domain Columns:**
+  - `shipment_id`: `INTEGER`, NOT NULL, UNIQUE, FK -> `shipments.id`
+  - `customer_id`: `INTEGER`, NOT NULL, FK -> `customers.id`
+  - `rating`: `INTEGER`, NOT NULL, CHECK (`rating BETWEEN 1 AND 5`)
+  - `comment`: `VARCHAR(500)`, NULLABLE
+  - `submitted_at`: `DATETIME`, NOT NULL DEFAULT UTC Now
+
 ---
 
 ## 3. Total Schema Count Summary
@@ -598,5 +606,5 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 - Group D: 8
 - Group E: 11
 - Group F: 8
-- Group G: 6
-- **Total Relational Business Tables: Exactly 55**
+- Group G: 7
+- **Total Relational Business Tables: Exactly 56**

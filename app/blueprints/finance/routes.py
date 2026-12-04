@@ -4,7 +4,9 @@ from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.finance import finance_bp
 from app.security.rbac import roles_required
+from app.security.scope import is_super, scope_by_branch, require_any_branch
 from app.models.finance import Invoice, Payment, Refund, CodCollection, CodRemittance, Discount
+from app.models.shipments import Shipment
 from app.forms.finance_forms import PaymentForm, CodRemittanceForm, RefundForm
 from app.services.finance_service import FinanceService
 
@@ -16,18 +18,17 @@ def invoices():
     status_filter = request.args.get("status", "").strip()
     query = Invoice.query.filter_by(is_deleted=False)
 
-    if current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN"):
+    if current_user.has_role("CUSTOMER") and not is_super():
         if hasattr(current_user, "customer") and current_user.customer:
             query = query.filter_by(customer_id=current_user.customer.id)
         else:
             query = query.filter(Invoice.id == -1)
-    elif current_user.has_role("BRANCH_MANAGER") and not current_user.has_role("SUPER_ADMIN"):
-        branch_id = current_user.employee.primary_branch_id if hasattr(current_user, "employee") and current_user.employee else None
-        if branch_id:
-            from app.models.shipments import Shipment
-            query = query.join(Shipment, Invoice.shipment_id == Shipment.id).filter(
-                (Shipment.origin_branch_id == branch_id) | (Shipment.destination_branch_id == branch_id)
-            )
+    elif not is_super():
+        query = scope_by_branch(
+            query.join(Shipment, Invoice.shipment_id == Shipment.id),
+            Shipment.origin_branch_id,
+            Shipment.destination_branch_id,
+        )
 
     if q:
         query = query.filter(Invoice.invoice_number.contains(q))
@@ -43,14 +44,11 @@ def invoices():
 def invoice_detail(invoice_id):
     invoice = Invoice.query.filter_by(id=invoice_id, is_deleted=False).first_or_404()
 
-    if current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN"):
+    if current_user.has_role("CUSTOMER") and not is_super():
         if not (current_user.customer and current_user.customer.id == invoice.customer_id):
             abort(403)
-    elif current_user.has_role("BRANCH_MANAGER") and not current_user.has_role("SUPER_ADMIN"):
-        branch_id = current_user.employee.primary_branch_id if hasattr(current_user, "employee") and current_user.employee else None
-        if branch_id and invoice.shipment:
-            if invoice.shipment.origin_branch_id != branch_id and invoice.shipment.destination_branch_id != branch_id:
-                abort(403)
+    elif invoice.shipment:
+        require_any_branch(invoice.shipment.origin_branch_id, invoice.shipment.destination_branch_id)
 
     payment_form = PaymentForm()
     payment_form.amount_paisa.data = invoice.amount_due_paisa
@@ -73,7 +71,15 @@ def record_payment():
         flash("Valid invoice and positive payment amount are required.", "danger")
         return redirect(url_for("finance.invoice_detail", invoice_id=invoice_id) if invoice_id else url_for("finance.invoices"))
 
+    inv = Invoice.query.filter_by(id=invoice_id, is_deleted=False).first()
+    if inv and inv.shipment:
+        require_any_branch(inv.shipment.origin_branch_id, inv.shipment.destination_branch_id)
+
     method = request.form.get("method")
+    coll = CodCollection.query.filter_by(id=collection_id, is_deleted=False).first()
+    if coll and coll.shipment:
+        require_any_branch(coll.shipment.origin_branch_id, coll.shipment.destination_branch_id)
+
     reference = request.form.get("reference_code", "").strip() or None
 
     emp_id = current_user.employee.id if hasattr(current_user, "employee") and current_user.employee else None
@@ -126,7 +132,11 @@ def process_refund():
 @login_required
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER")
 def cod_summary():
-    collections = CodCollection.query.filter_by(is_deleted=False).order_by(CodCollection.collected_at.desc()).all()
+    collections = scope_by_branch(
+        CodCollection.query.join(Shipment, CodCollection.shipment_id == Shipment.id).filter(CodCollection.is_deleted == False),
+        Shipment.origin_branch_id,
+        Shipment.destination_branch_id,
+    ).order_by(CodCollection.collected_at.desc()).all()
     remit_form = CodRemittanceForm()
     return render_template("finance/cod_summary.html", collections=collections, remit_form=remit_form)
 
@@ -140,6 +150,10 @@ def remit_cod():
     except (ValueError, TypeError):
         flash("Invalid COD remittance parameters.", "danger")
         return redirect(url_for("finance.cod_summary"))
+
+    coll = CodCollection.query.filter_by(id=collection_id, is_deleted=False).first()
+    if coll and coll.shipment:
+        require_any_branch(coll.shipment.origin_branch_id, coll.shipment.destination_branch_id)
 
     reference = request.form.get("reference_code", "").strip() or None
     emp_id = current_user.employee.id if hasattr(current_user, "employee") and current_user.employee else None

@@ -4,9 +4,11 @@ from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.shipments import shipments_bp
 from app.security.rbac import roles_required
+from app.security.scope import is_super, my_branch_ids, scope_by_branch, require_branch, require_any_branch, branch_choices
 from app.models.shipments import Shipment, ShipmentAddress, ShipmentItem, PickupRequest, PickupAssignment, ShipmentStatusHistory
+from app.models.support import CustomerFeedback
 from app.models.catalog import Customer, CustomerAddress, RecipientProfile, RecipientAddress, ServiceType, ParcelCategory, PackagingType
-from app.models.organization import Branch, ServiceZone, BranchZone
+from app.models.organization import Branch, Employee, ServiceZone, BranchZone
 from app.models.dispatch import Driver, Vehicle
 from app.forms.shipment_forms import ShipmentBookingForm, TransitionForm, PickupAssignForm
 from app.services.shipment_service import ShipmentService
@@ -25,7 +27,7 @@ def index():
             query = query.filter_by(customer_id=current_user.customer.id)
         else:
             query = query.filter(Shipment.id == -1)
-    elif current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
+    elif current_user.has_role("DRIVER") and not is_super():
         driver = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee and current_user.employee.driver_profile) else None
         if driver:
             from app.models.dispatch import Route, RouteStop
@@ -35,10 +37,8 @@ def index():
             query = query.filter(Shipment.id.in_(all_ids) if all_ids else Shipment.id == -1)
         else:
             query = query.filter(Shipment.id == -1)
-    elif current_user.has_role("BRANCH_MANAGER") and not current_user.has_role("SUPER_ADMIN"):
-        branch_id = current_user.employee.primary_branch_id if hasattr(current_user, "employee") and current_user.employee else None
-        if branch_id:
-            query = query.filter((Shipment.origin_branch_id == branch_id) | (Shipment.destination_branch_id == branch_id))
+    else:
+        query = scope_by_branch(query, Shipment.origin_branch_id, Shipment.destination_branch_id)
 
     if q:
         query = query.filter(Shipment.tracking_number.contains(q))
@@ -110,7 +110,15 @@ def new():
         form.use_saved_sender_address.choices = [(0, "None")]
         form.use_saved_recipient.choices = [(0, "None")]
 
-    form.origin_branch_id.choices = [(0, "-- Auto-assign from zone --")] + [(b.id, f"{b.name} ({b.city})") for b in branches]
+    if is_customer or is_super():
+        allowed_origins = branches if is_customer else branch_choices(branches)
+        form.origin_branch_id.choices = [(0, "-- Auto-assign from zone --")] + [(b.id, f"{b.name} ({b.city})") for b in allowed_origins]
+    else:
+        allowed_origins = branch_choices(branches)
+        form.origin_branch_id.choices = [(b.id, f"{b.name} ({b.city})") for b in allowed_origins]
+        if request.method == "GET" and allowed_origins and not form.origin_branch_id.data:
+            form.origin_branch_id.data = allowed_origins[0].id
+
     form.destination_branch_id.choices = [(0, "-- Auto-assign from zone --")] + [(b.id, f"{b.name} ({b.city})") for b in branches]
     form.service_type_id.choices = [(s.id, s.name) for s in services]
     form.parcel_category_id.choices = [(c.id, c.name) for c in categories]
@@ -128,16 +136,24 @@ def new():
                 flash("Please select a customer account.", "danger")
                 return render_template("shipments/new.html", form=form, is_customer=is_customer)
 
-        # Invert or use specified branches
+        # Determine origin & destination branches without silent branch-1 fallback
         origin_branch_id = form.origin_branch_id.data if form.origin_branch_id.data and form.origin_branch_id.data > 0 else None
         if not origin_branch_id:
             bz = BranchZone.query.filter_by(zone_id=form.sender_zone_id.data, is_deleted=False).first()
-            origin_branch_id = bz.branch_id if bz else 1
+            origin_branch_id = bz.branch_id if bz else None
+        if not origin_branch_id:
+            flash("Please select a valid origin branch for this shipment.", "danger")
+            return render_template("shipments/new.html", form=form, is_customer=is_customer)
+        if not is_customer:
+            require_branch(origin_branch_id)
 
         dest_branch_id = form.destination_branch_id.data if form.destination_branch_id.data and form.destination_branch_id.data > 0 else None
         if not dest_branch_id:
             bz = BranchZone.query.filter_by(zone_id=form.recipient_zone_id.data, is_deleted=False).first()
-            dest_branch_id = bz.branch_id if bz else 1
+            dest_branch_id = bz.branch_id if bz else None
+        if not dest_branch_id:
+            flash("Could not determine destination branch for selected recipient zone.", "danger")
+            return render_template("shipments/new.html", form=form, is_customer=is_customer)
 
         # Financial values (support both PKR and paisa fields)
         if form.declared_value_pkr.data:
@@ -251,7 +267,7 @@ def show(shipment_id):
     shipment = Shipment.query.filter_by(id=shipment_id, is_deleted=False).first_or_404()
 
     # Customer, Driver & Branch scope isolation
-    if current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN"):
+    if current_user.has_role("CUSTOMER") and not is_super():
         if not (current_user.customer and current_user.customer.id == shipment.customer_id):
             abort(403)
     elif current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
@@ -273,18 +289,19 @@ def show(shipment_id):
         )
         if not is_assigned:
             abort(403)
-    elif current_user.has_role("BRANCH_MANAGER") and not current_user.has_role("SUPER_ADMIN"):
-        branch_id = current_user.employee.primary_branch_id if hasattr(current_user, "employee") and current_user.employee else None
-        if branch_id and shipment.origin_branch_id != branch_id and shipment.destination_branch_id != branch_id:
-            abort(403)
+    else:
+        require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
     transition_form = TransitionForm()
     allowed_next = ShipmentService.ALLOWED_TRANSITIONS.get(shipment.shipment_status, [])
     transition_form.target_status.choices = [(s, s) for s in allowed_next]
 
     pickup_form = PickupAssignForm()
-    drivers = Driver.query.filter_by(is_deleted=False).all()
-    vehicles = Vehicle.query.filter_by(is_deleted=False).all()
+    drivers = scope_by_branch(
+        Driver.query.join(Employee, Driver.employee_id == Employee.id).filter(Driver.is_deleted == False),
+        Employee.primary_branch_id,
+    ).all()
+    vehicles = scope_by_branch(Vehicle.query.filter_by(is_deleted=False), Vehicle.branch_id).all()
     pickup_form.driver_id.choices = [(d.id, f"{d.employee.user.full_name} ({d.license_number})") for d in drivers]
     pickup_form.vehicle_id.choices = [(0, "None")] + [(v.id, f"{v.plate_number} ({v.vehicle_type})") for v in vehicles]
 
@@ -322,10 +339,8 @@ def transition(shipment_id):
         )
         if not is_assigned:
             abort(403)
-    elif current_user.has_role("BRANCH_MANAGER") and not current_user.has_role("SUPER_ADMIN"):
-        branch_id = current_user.employee.primary_branch_id if hasattr(current_user, "employee") and current_user.employee else None
-        if branch_id and shipment.origin_branch_id != branch_id and shipment.destination_branch_id != branch_id:
-            abort(403)
+    else:
+        require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
     target_status = request.form.get("target_status")
     reason = request.form.get("reason", "").strip() or None
@@ -353,10 +368,7 @@ def assign_pickup(shipment_id):
         flash("No pickup request found on this shipment.", "warning")
         return redirect(url_for("shipments.show", shipment_id=shipment.id))
 
-    if current_user.has_role("BRANCH_MANAGER") and not current_user.has_role("SUPER_ADMIN"):
-        branch_id = current_user.employee.primary_branch_id if hasattr(current_user, "employee") and current_user.employee else None
-        if branch_id and shipment.origin_branch_id != branch_id:
-            abort(403)
+    require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
     pickup_req = shipment.pickup_requests[0]
     try:
@@ -402,7 +414,7 @@ def label(shipment_id):
     shipment = Shipment.query.filter_by(id=shipment_id, is_deleted=False).first_or_404()
 
     # Access scoping
-    if current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN"):
+    if current_user.has_role("CUSTOMER") and not is_super():
         if not (current_user.customer and current_user.customer.id == shipment.customer_id):
             abort(403)
     elif current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
@@ -424,10 +436,8 @@ def label(shipment_id):
         )
         if not is_assigned:
             abort(403)
-    elif current_user.has_role("BRANCH_MANAGER") and not current_user.has_role("SUPER_ADMIN"):
-        branch_id = current_user.employee.primary_branch_id if hasattr(current_user, "employee") and current_user.employee else None
-        if branch_id and shipment.origin_branch_id != branch_id and shipment.destination_branch_id != branch_id:
-            abort(403)
+    else:
+        require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
     return render_template("shipments/label.html", shipment=shipment)
 
@@ -441,9 +451,11 @@ def download_document(shipment_id, document_id):
     shipment = Shipment.query.filter_by(id=shipment_id, is_deleted=False).first_or_404()
 
     # Access scoping
-    if current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN"):
+    if current_user.has_role("CUSTOMER") and not is_super():
         if not (current_user.customer and current_user.customer.id == shipment.customer_id):
             abort(403)
+    elif not is_super():
+        require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
     doc = ShipmentDocument.query.filter_by(id=document_id, shipment_id=shipment.id, is_deleted=False).first_or_404()
     doc_dir = os.path.join(current_app.config.get("UPLOAD_FOLDER", os.path.join(os.getcwd(), "uploads")), "documents")
@@ -463,4 +475,54 @@ def download_document(shipment_id, document_id):
         mimetype=doc.mime_type,
         as_attachment=False,
     )
+
+
+@shipments_bp.route("/<int:shipment_id>/feedback", methods=["POST"])
+@login_required
+def submit_feedback(shipment_id):
+    shipment = Shipment.query.filter_by(id=shipment_id, is_deleted=False).first_or_404()
+    if not (
+        current_user.has_role("CUSTOMER")
+        and not is_super()
+        and current_user.customer
+        and current_user.customer.id == shipment.customer_id
+    ):
+        abort(403)
+
+    if shipment.shipment_status != "DELIVERED":
+        flash("Feedback can only be submitted for delivered parcels.", "warning")
+        return redirect(url_for("shipments.show", shipment_id=shipment.id))
+
+    try:
+        rating = int(request.form.get("rating", 0))
+    except (ValueError, TypeError):
+        rating = 0
+    if rating < 1 or rating > 5:
+        flash("Please choose a rating between 1 and 5 stars.", "danger")
+        return redirect(url_for("shipments.show", shipment_id=shipment.id))
+
+    comment = (request.form.get("comment") or "").strip()[:500] or None
+    existing = CustomerFeedback.query.filter_by(shipment_id=shipment.id, is_deleted=False).first()
+    if existing:
+        existing.rating = rating
+        existing.comment = comment
+        existing.updated_at = datetime.utcnow()
+        existing.updated_by = current_user.id
+        log_audit("UPDATE_FEEDBACK", "CustomerFeedback", existing.id, after={"rating": rating}, user_id=current_user.id)
+        flash("Your delivery feedback has been updated.", "success")
+    else:
+        fb = CustomerFeedback(
+            shipment_id=shipment.id,
+            customer_id=current_user.customer.id,
+            rating=rating,
+            comment=comment,
+            created_by=current_user.id,
+        )
+        db.session.add(fb)
+        db.session.flush()
+        log_audit("SUBMIT_FEEDBACK", "CustomerFeedback", fb.id, after={"rating": rating, "shipment_id": shipment.id}, user_id=current_user.id)
+        flash("Thank you for rating your delivery!", "success")
+
+    db.session.commit()
+    return redirect(url_for("shipments.show", shipment_id=shipment.id))
 

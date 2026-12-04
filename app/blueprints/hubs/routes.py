@@ -3,6 +3,7 @@ from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.hubs import hubs_bp
 from app.security.rbac import roles_required
+from app.security.scope import my_branch_ids, scope_by_branch, require_branch, require_any_branch
 from app.models.dispatch import ShipmentScan, HubTransfer
 from app.models.organization import Hub
 from app.models.shipments import Shipment
@@ -30,22 +31,30 @@ def scans():
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "HUB_OPERATOR", "DISPATCHER")
 def transfers():
     form = HubTransferForm()
-    eligible_shipments = Shipment.query.filter(
-        Shipment.shipment_status.in_(["AT_ORIGIN_HUB", "AT_DESTINATION_HUB"]),
-        Shipment.is_deleted == False
+    eligible_shipments = scope_by_branch(
+        Shipment.query.filter(
+            Shipment.shipment_status.in_(["AT_ORIGIN_HUB", "AT_DESTINATION_HUB"]),
+            Shipment.is_deleted == False
+        ),
+        Shipment.origin_branch_id,
+        Shipment.destination_branch_id,
     ).order_by(Shipment.booked_at.desc()).all()
-    hubs = Hub.query.filter_by(is_deleted=False).all()
+    from_hubs = scope_by_branch(Hub.query.filter_by(is_deleted=False), Hub.branch_id).all()
+    all_hubs = Hub.query.filter_by(is_deleted=False).all()
     if eligible_shipments:
         form.shipment_id.choices = [(s.id, f"{s.tracking_number} ({s.shipment_status})") for s in eligible_shipments]
     else:
         form.shipment_id.choices = [(0, "No parcels currently awaiting freight transfer")]
-    form.from_hub_id.choices = [(h.id, f"{h.name} ({h.branch.name})") for h in hubs]
-    form.to_hub_id.choices = [(h.id, f"{h.name} ({h.branch.name})") for h in hubs]
+    form.from_hub_id.choices = [(h.id, f"{h.name} ({h.branch.name})") for h in from_hubs]
+    form.to_hub_id.choices = [(h.id, f"{h.name} ({h.branch.name})") for h in all_hubs]
 
     if form.validate_on_submit():
         if form.shipment_id.data == 0:
             flash("No eligible parcel selected for transfer.", "warning")
             return redirect(url_for("hubs.transfers"))
+        from_hub_obj = db.session.get(Hub, form.from_hub_id.data)
+        if from_hub_obj:
+            require_branch(from_hub_obj.branch_id)
         emp_id = current_user.employee.id if hasattr(current_user, "employee") and current_user.employee else None
         try:
             HubService.initiate_transfer(
@@ -61,13 +70,29 @@ def transfers():
             db.session.rollback()
             flash(f"Transfer error: {str(e)}", "danger")
 
-    recent_transfers = HubTransfer.query.order_by(HubTransfer.departed_at.desc()).limit(30).all()
+    ids = my_branch_ids()
+    transfer_q = HubTransfer.query
+    if ids is not None:
+        branch_hub_ids = [h.id for h in Hub.query.filter(Hub.branch_id.in_(ids), Hub.is_deleted == False).all()] if ids else []
+        if branch_hub_ids:
+            transfer_q = transfer_q.filter(
+                (HubTransfer.from_hub_id.in_(branch_hub_ids)) | (HubTransfer.to_hub_id.in_(branch_hub_ids))
+            )
+        else:
+            transfer_q = transfer_q.filter(db.false())
+    recent_transfers = transfer_q.order_by(HubTransfer.departed_at.desc()).limit(30).all()
     return render_template("hubs/transfers.html", form=form, transfers=recent_transfers)
 
 @hubs_bp.route("/transfers/<int:transfer_id>/receive", methods=["POST"])
 @login_required
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "HUB_OPERATOR")
 def receive_transfer(transfer_id):
+    transfer_obj = db.session.get(HubTransfer, transfer_id)
+    if transfer_obj:
+        require_any_branch(
+            transfer_obj.to_hub.branch_id if transfer_obj.to_hub else None,
+            transfer_obj.from_hub.branch_id if transfer_obj.from_hub else None,
+        )
     emp_id = current_user.employee.id if hasattr(current_user, "employee") and current_user.employee else None
     try:
         HubService.receive_transfer(

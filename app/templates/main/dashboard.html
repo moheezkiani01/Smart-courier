@@ -8,478 +8,175 @@
 
 {% block content %}
 <div class="sc-dashboard">
-    <!-- Dashboard heading -->
-    <div class="sc-dashboard-heading">
-        <div>
-            <div class="sc-eyebrow">SMART COURIER / {{ role_label|upper }}</div>
-            <h1>
-                {% if is_cust %}My Parcel Dashboard{% else %}Operational Overview{% endif %}
-                <span class="sc-role-pill">{{ role_label }}</span>
-            </h1>
-            <p class="sc-muted">Welcome back, {{ current_user.full_name }}. {{ role_subtitle }}.</p>
-        </div>
-        <div class="d-flex gap-2 flex-wrap">
-            <a href="{{ url_for('tracking.search') }}" class="btn sc-btn-outline"><i class="bi bi-search me-1"></i> Track Parcel</a>
-            {% if is_driver %}
-            <a href="{{ url_for('drivers.my_runs') }}" class="btn sc-btn-primary"><i class="bi bi-truck me-1"></i> Open My Runs</a>
-            {% elif is_hub and not is_super and not is_bm %}
-            <a href="{{ url_for('hubs.transfers') }}" class="btn sc-btn-primary"><i class="bi bi-arrow-left-right me-1"></i> Hub Transfers</a>
-            {% elif is_disp and not is_super and not is_bm %}
-            <a href="{{ url_for('dispatch.routes') }}" class="btn sc-btn-primary"><i class="bi bi-signpost-split me-1"></i> Dispatch Routes</a>
-            {% elif is_fin and not is_super and not is_bm %}
-            <a href="{{ url_for('finance.invoices') }}" class="btn sc-btn-primary"><i class="bi bi-receipt me-1"></i> Manage Invoices</a>
-            {% elif is_supp and not is_super and not is_bm %}
-            <a href="{{ url_for('support.tickets') }}" class="btn sc-btn-primary"><i class="bi bi-headset me-1"></i> Ticket Queue</a>
-            {% elif caps.can_book_shipment %}
-            <a href="{{ url_for('shipments.new') }}" class="btn sc-btn-primary"><i class="bi bi-plus-lg me-1"></i> {% if is_cust %}Book a Parcel{% else %}New Shipment{% endif %}</a>
-            {% endif %}
-        </div>
+  <div class="pg-head">
+    <div>
+      <h1>{{ 'My Parcels' if is_cust else 'Operations Overview' }}</h1>
+      <p>Welcome back, {{ current_user.full_name }}{% if branch_name %} · {{ branch_name }}{% endif %}</p>
     </div>
-
-    <!-- Core Shipment KPI Row (scoped to logged-in user) -->
-    <div class="row g-3 mb-3">
-        <div class="col-sm-6 col-xl-3"><div class="sc-stat-card sc-stat-blue">
-            <div class="sc-stat-top"><span>{% if is_cust %}Total Parcels{% else %}Total Bookings{% endif %}</span><i class="bi bi-box-seam"></i></div>
-            <strong>{{ total_shipments }}</strong><small>{{ booked_stage }} at booking / pickup stage</small>
-        </div></div>
-        <div class="col-sm-6 col-xl-3"><div class="sc-stat-card sc-stat-sky">
-            <div class="sc-stat-top"><span>In Transit</span><i class="bi bi-truck"></i></div>
-            <strong>{{ in_transit }}</strong><small>{{ hub_stage }} at hub/linehaul · {{ out_for_delivery_stage }} out for delivery</small>
-        </div></div>
-        <div class="col-sm-6 col-xl-3"><div class="sc-stat-card sc-stat-green">
-            <div class="sc-stat-top"><span>Delivered</span><i class="bi bi-check-circle"></i></div>
-            <strong>{{ delivered }}</strong><small>Completed with proof of delivery</small>
-        </div></div>
-        <div class="col-sm-6 col-xl-3"><div class="sc-stat-card sc-stat-red">
-            <div class="sc-stat-top"><span>Delivery Failed</span><i class="bi bi-exclamation-circle"></i></div>
-            <strong>{{ failed }}</strong><small>Exceptions requiring follow-up</small>
-        </div></div>
+    <div class="d-flex gap-2">
+      <a href="{{ url_for('tracking.search') }}" class="btn btn-outline-secondary"><i class="bi bi-search me-1"></i>Track</a>
+      {% if caps.can_book_shipment %}<a href="{{ url_for('shipments.new') }}" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>New Shipment</a>{% endif %}
     </div>
+  </div>
 
-    <!-- Role-Scoped Financial, Operations & Support Summary Row -->
-    <div class="row g-3 mb-4">
-        {% if is_cust %}
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('finance.invoices') }}"><i class="bi bi-receipt"></i><div><span>Outstanding Balance Due</span><strong>{{ paisa_to_pkr(customer_due_paisa) }}</strong><small class="text-muted">{{ issued_invoices_count }} open invoice(s)</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('support.tickets') }}"><i class="bi bi-headset"></i><div><span>My Support Tickets</span><strong>{{ open_tickets }}</strong><small class="text-muted">Open or in progress</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('catalog.calculator') }}"><i class="bi bi-calculator"></i><div><span>Rate Estimator</span><strong>Calculate</strong><small class="text-muted">Check zone-to-zone PKR rates</small></div><i class="bi bi-arrow-up-right"></i></a></div>
+  <!-- Row 1: shipment KPIs (always 4) -->
+  <div class="kpi-grid">
+    <div class="kpi"><div class="kpi-top"><span class="kpi-label">Total shipments</span><span class="kpi-ico"><i class="bi bi-box-seam"></i></span></div>
+      <div class="kpi-val">{{ total_shipments }}</div><div class="kpi-hint">{{ at_booking }} awaiting pickup</div></div>
+    <div class="kpi"><div class="kpi-top"><span class="kpi-label">In transit</span><span class="kpi-ico"><i class="bi bi-truck"></i></span></div>
+      <div class="kpi-val">{{ in_transit }}</div><div class="kpi-hint">{{ out_for_delivery }} out for delivery</div></div>
+    <div class="kpi ok"><div class="kpi-top"><span class="kpi-label">Delivered</span><span class="kpi-ico"><i class="bi bi-check-circle"></i></span></div>
+      <div class="kpi-val">{{ delivered }}</div><div class="kpi-hint">Completed with proof</div></div>
+    <div class="kpi bad"><div class="kpi-top"><span class="kpi-label">Failed</span><span class="kpi-ico"><i class="bi bi-exclamation-circle"></i></span></div>
+      <div class="kpi-val">{{ failed }}</div><div class="kpi-hint">Need follow-up</div></div>
+  </div>
 
-        {% elif is_driver %}
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('drivers.my_runs') }}"><i class="bi bi-geo-alt"></i><div><span>Pending Delivery Stops</span><strong>{{ driver_pending_stops }}</strong><small class="text-muted">{{ driver_completed_stops }} stops completed</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('drivers.my_runs') }}"><i class="bi bi-cash-coin"></i><div><span>COD Pending Handover</span><strong>{{ paisa_to_pkr(driver_cod_paisa) }}</strong><small class="text-muted">Collected on active runs</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('support.tickets') }}"><i class="bi bi-headset"></i><div><span>Open Support Tickets</span><strong>{{ open_tickets }}</strong><small class="text-muted">System support queue</small></div><i class="bi bi-arrow-up-right"></i></a></div>
+  <!-- Row 2: role-scoped KPIs (always 4 uniform cards) -->
+  <div class="kpi-grid">
+    {% for c in row2_cards %}
+    <a class="kpi {{ c.tone }}" href="{{ c.href }}">
+      <div class="kpi-top"><span class="kpi-label">{{ c.label }}</span><span class="kpi-ico"><i class="bi {{ c.icon }}"></i></span></div>
+      <div class="kpi-val">{{ c.value }}</div>
+      <div class="kpi-hint">{{ c.hint }}</div>
+    </a>
+    {% endfor %}
+  </div>
 
-        {% elif is_hub and not is_super and not is_bm %}
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('hubs.scans') }}"><i class="bi bi-upc-scan"></i><div><span>Parcels at Sorting Hubs</span><strong>{{ hub_stage }}</strong><small class="text-muted">Origin &amp; destination hubs</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('hubs.transfers') }}"><i class="bi bi-arrow-left-right"></i><div><span>Active Hub Transfers</span><strong>{{ active_transfers_count }}</strong><small class="text-muted">Linehaul in transit</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('support.tickets') }}"><i class="bi bi-headset"></i><div><span>Open Support Tickets</span><strong>{{ open_tickets }}</strong><small class="text-muted">Customer &amp; hub inquiries</small></div><i class="bi bi-arrow-up-right"></i></a></div>
+  <!-- Organisation at a glance: Super Admin / Branch Manager, exactly 8 tiles (4 x 2) -->
+  {% if org %}
+  <section class="glance">
+    <h2>{{ 'Network' if caps.can_manage_branches else 'Branch' }} at a glance</h2>
+    <div class="glance-grid">
+      <div class="glance-item"><span>Branches</span><b>{{ org.branches }}</b></div>
+      <div class="glance-item"><span>Sorting hubs</span><b>{{ org.hubs }}</b></div>
+      <div class="glance-item"><span>Service zones</span><b>{{ org.zones }}</b></div>
+      <div class="glance-item"><span>Active staff</span><b>{{ org.staff }}</b></div>
+      <div class="glance-item"><span>Customers</span><b>{{ org.customers }}</b></div>
+      <div class="glance-item"><span>Fleet vehicles</span><b>{{ org.vehicles }}</b></div>
+      <div class="glance-item"><span>Pending pickups</span><b>{{ org.pending_pickups }}</b></div>
+      <div class="glance-item"><span>Pending refunds</span><b>{{ org.pending_refunds }}</b></div>
+    </div>
+  </section>
+  {% endif %}
 
-        {% elif is_disp and not is_super and not is_bm %}
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('shipments.index') }}"><i class="bi bi-clock-history"></i><div><span>Pending Pickup Requests</span><strong>{{ pending_pickups_count }}</strong><small class="text-muted">Awaiting driver assignment</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('dispatch.routes') }}"><i class="bi bi-signpost-split"></i><div><span>Active Delivery Routes</span><strong>{{ active_routes_count }}</strong><small class="text-muted">{{ ready_for_dispatch_count }} ready at destination hub</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('dispatch.vehicles') }}"><i class="bi bi-truck-front"></i><div><span>Fleet &amp; Drivers</span><strong>Dispatch</strong><small class="text-muted">Manage routes, drivers &amp; fleet</small></div><i class="bi bi-arrow-up-right"></i></a></div>
+  {% if three_demo_bookings %}
+  <!-- Academic Viva Demo Bookings Panel (Dedicated 3-Scenario Viva Showcase) -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2><i class="bi bi-mortarboard-fill me-1 text-primary"></i> Academic Viva Test Bookings (3 Core Scenarios)</h2>
+      <span class="badge bg-primary">3 Live Bookings</span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-clean mb-0">
+        <thead><tr><th>Scenario</th><th>Tracking</th><th>Status</th><th>Consignment</th><th>Route</th><th>Fare</th><th>Invoice</th><th class="text-end">Inspect</th></tr></thead>
+        <tbody>
+          {% for tb in three_demo_bookings %}
+          <tr>
+            <td><span class="badge bg-dark font-monospace">{{ tb.ref }}</span></td>
+            <td><a href="{{ url_for('tracking.view', tracking_number=tb.tracking_number) }}" class="fw-bold text-decoration-none font-monospace">{{ tb.tracking_number }}</a></td>
+            <td>{{ ui.render_badge(tb.status) }}</td>
+            <td>{{ tb.item }} <small class="text-muted">({{ tb.weight_grams }}g)</small></td>
+            <td><small>{{ tb.origin }} &rarr; {{ tb.destination }}</small></td>
+            <td class="fw-semibold">{{ paisa_to_pkr(tb.total_charge_paisa) }}</td>
+            <td>{% if tb.invoice_number and tb.invoice_id and caps.can_view_invoices %}<a href="{{ url_for('finance.invoice_detail', invoice_id=tb.invoice_id) }}" class="badge {% if tb.invoice_status == 'PAID' %}bg-success{% else %}bg-secondary{% endif %} text-decoration-none">{{ tb.invoice_status }}</a>{% else %}<span class="text-muted small">—</span>{% endif %}</td>
+            <td class="text-end">
+              <a href="{{ url_for('shipments.show', shipment_id=tb.shipment_id) }}" class="btn btn-outline-primary btn-sm py-0 px-2"><i class="bi bi-eye"></i></a>
+              <a href="{{ url_for('tracking.view', tracking_number=tb.tracking_number) }}" class="btn btn-outline-secondary btn-sm py-0 px-2"><i class="bi bi-geo-alt"></i></a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% elif showcase_entries %}
+  <!-- Academic Showcase Demo Panel -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2><i class="bi bi-mortarboard-fill me-1 text-primary"></i> Academic Showcase Test Entries (University Demonstration)</h2>
+      <span class="badge bg-primary">5 Stages Seeded</span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-clean mb-0">
+        <thead><tr><th>Scenario</th><th>Tracking</th><th>Status</th><th>Consignment</th><th>Route</th><th>Fare</th><th class="text-end">Inspect</th></tr></thead>
+        <tbody>
+          {% for se in showcase_entries %}
+          <tr>
+            <td><span class="badge bg-dark">{{ se.ref }}</span></td>
+            <td><a href="{{ url_for('tracking.view', tracking_number=se.tracking_number) }}" class="fw-bold text-decoration-none font-monospace">{{ se.tracking_number }}</a></td>
+            <td>{{ ui.render_badge(se.status) }}</td>
+            <td>{{ se.item }} <small class="text-muted">({{ se.weight_grams }}g)</small></td>
+            <td><small>{{ se.origin }} &rarr; {{ se.destination }}</small></td>
+            <td class="fw-semibold">{{ paisa_to_pkr(se.total_charge_paisa) }}</td>
+            <td class="text-end">
+              <a href="{{ url_for('shipments.show', shipment_id=se.shipment_id) }}" class="btn btn-outline-primary btn-sm py-0 px-2"><i class="bi bi-eye"></i></a>
+              <a href="{{ url_for('tracking.view', tracking_number=se.tracking_number) }}" class="btn btn-outline-secondary btn-sm py-0 px-2"><i class="bi bi-geo-alt"></i></a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
 
-        {% elif is_ba and not is_super and not is_bm %}
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('shipments.new') }}"><i class="bi bi-clock-history"></i><div><span>Pending Pickups</span><strong>{{ pending_pickups_count }}</strong><small class="text-muted">Scheduled customer collections</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('customers.index') }}"><i class="bi bi-people"></i><div><span>Customer Accounts</span><strong>{{ org_stats.get('customers_count', 0) }}</strong><small class="text-muted">Registered shippers &amp; merchants</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('catalog.rates') }}"><i class="bi bi-tags"></i><div><span>Rate Cards &amp; Calculator</span><strong>Rates</strong><small class="text-muted">Verify tariffs &amp; promo codes</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-
-        {% elif is_supp and not is_super and not is_bm %}
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('support.tickets') }}"><i class="bi bi-headset"></i><div><span>Open Support Tickets</span><strong>{{ open_tickets }}</strong><small class="text-muted">Active customer inquiries</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('support.tickets') }}"><i class="bi bi-exclamation-triangle"></i><div><span>High / Urgent Priority</span><strong>{{ high_priority_tickets_count }}</strong><small class="text-muted">Priority SLA queue</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-mini-summary" href="{{ url_for('support.tickets') }}"><i class="bi bi-check2-all"></i><div><span>Resolved &amp; Closed</span><strong>{{ resolved_tickets_count }}</strong><small class="text-muted">Completed support cases</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-
+  <!-- Recent shipments -->
+  <section class="panel">
+    <div class="panel-head"><h2>Recent shipments</h2><a href="{{ url_for('shipments.index') }}" class="small text-decoration-none fw-semibold">View all &rarr;</a></div>
+    <div class="table-responsive">
+      <table class="table table-clean mb-0">
+        <thead><tr><th>Tracking</th><th>Customer</th><th>Route</th><th>Service</th><th>Status</th><th class="text-end">Charge</th></tr></thead>
+        <tbody>
+        {% for s in recent_shipments %}
+          <tr>
+            <td><a href="{{ url_for('shipments.show', shipment_id=s.id) }}" class="fw-semibold text-decoration-none">{{ s.tracking_number }}</a></td>
+            <td>{{ s.customer.full_name }}</td>
+            <td>{{ s.origin_branch.city }} &rarr; {{ s.destination_branch.city if s.destination_branch else '—' }}</td>
+            <td>{{ s.service_type.name }}</td>
+            <td>{{ ui.render_badge(s.shipment_status) }}</td>
+            <td class="text-end fw-semibold">{{ paisa_to_pkr(s.total_charge_paisa) }}</td>
+          </tr>
         {% else %}
-        {# Super Admin, Branch Manager, Finance Officer #}
-        {% if caps.can_view_invoices %}
-        <div class="col-md-3"><a class="sc-mini-summary" href="{{ url_for('finance.invoices') }}"><i class="bi bi-cash-stack"></i><div><span>Paid Invoice Revenue</span><strong>{{ paisa_to_pkr(total_revenue_paisa) }}</strong><small class="text-muted">{{ issued_invoices_count }} open · {{ paisa_to_pkr(receivables_due_paisa) }} due</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        {% endif %}
-        {% if caps.can_view_cod %}
-        <div class="col-md-3"><a class="sc-mini-summary" href="{{ url_for('finance.cod_summary') }}"><i class="bi bi-wallet2"></i><div><span>Collected COD</span><strong>{{ paisa_to_pkr(pending_cod_paisa) }}</strong><small class="text-muted">{{ paisa_to_pkr(remitted_cod_paisa) }} remitted</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        {% endif %}
-        <div class="col-md-3"><a class="sc-mini-summary" href="{{ url_for('support.tickets') }}"><i class="bi bi-headset"></i><div><span>Open Support Tickets</span><strong>{{ open_tickets }}</strong><small class="text-muted">{{ high_priority_tickets_count }} high/urgent priority</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        {% if is_fin and not is_super and not is_bm %}
-        <div class="col-md-3"><a class="sc-mini-summary" href="{{ url_for('finance.invoices') }}"><i class="bi bi-arrow-counterclockwise"></i><div><span>Pending Refunds</span><strong>{{ pending_refunds_count }}</strong><small class="text-muted">Awaiting settlement</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        {% else %}
-        <div class="col-md-3"><a class="sc-mini-summary" href="{{ url_for('dispatch.routes') }}"><i class="bi bi-signpost-split"></i><div><span>Active Routes &amp; Pickups</span><strong>{{ active_routes_count }} / {{ pending_pickups_count }}</strong><small class="text-muted">{{ active_transfers_count }} hub transfers active</small></div><i class="bi bi-arrow-up-right"></i></a></div>
-        {% endif %}
-        {% endif %}
+          <tr><td colspan="6" class="text-center text-muted py-4">No shipments yet.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
     </div>
+  </section>
 
-    {% if is_super or is_bm %}
-    <!-- Enterprise / Branch Network Metrics Strip (Admin & Branch Manager) -->
-    <section class="sc-panel mb-4 py-3">
-        <div class="sc-infra-grid">
-            <div class="sc-infra-item"><span>Branches</span><strong>{{ org_stats.get('branches_count', 0) }}</strong></div>
-            <div class="sc-infra-item"><span>Sorting Hubs</span><strong>{{ org_stats.get('hubs_count', 0) }}</strong></div>
-            <div class="sc-infra-item"><span>Service Zones</span><strong>{{ org_stats.get('zones_count', 0) }}</strong></div>
-            <div class="sc-infra-item"><span>Active Staff</span><strong>{{ org_stats.get('staff_count', 0) }}</strong></div>
-            <div class="sc-infra-item"><span>Customers</span><strong>{{ org_stats.get('customers_count', 0) }}</strong></div>
-            <div class="sc-infra-item"><span>Fleet Vehicles</span><strong>{{ org_stats.get('vehicles_count', 0) }}</strong></div>
-            <div class="sc-infra-item"><span>Pending Pickups</span><strong>{{ pending_pickups_count }}</strong></div>
-            <div class="sc-infra-item"><span>Pending Refunds</span><strong>{{ pending_refunds_count }}</strong></div>
+  <!-- Activity & status breakdown -->
+  <div class="row g-3">
+    <div class="col-xl-7"><section class="panel h-100 mb-0">
+      <div class="panel-head"><h2>Shipment activity (7 days)</h2><span class="sc-period">7 Days</span></div>
+      <div class="sc-week-chart">
+        {% for day in weekly_activity %}
+        <div class="sc-week-day" title="{{ day.date }} — {{ day.value }} shipment(s)">
+          <span class="sc-bar-count">{{ day.value }}</span>
+          <div class="sc-bar-track"><div class="sc-bar" style="height: {{ day.height }}%"></div></div>
+          <small>{{ day.label }}</small>
         </div>
-    </section>
-    {% endif %}
+        {% endfor %}
+      </div>
+    </section></div>
 
-    <!-- Charts Row -->
-    <div class="row g-3 mb-4">
-        <div class="col-xl-7"><section class="sc-panel h-100">
-            <div class="sc-panel-heading">
-                <div><h2><i class="bi bi-bar-chart-line me-2 text-primary"></i>Shipment Activity</h2><p>Bookings in the last 7 days</p></div>
-                <span class="sc-period"><i class="bi bi-calendar3 me-1"></i> 7 Days</span>
-            </div>
-            <div class="sc-week-chart">
-                {% for day in weekly_activity %}
-                <div class="sc-week-day" title="{{ day.date }} — {{ day.value }} shipment(s)">
-                    <span class="sc-bar-count">{{ day.value }}</span>
-                    <div class="sc-bar-track"><div class="sc-bar" style="height: {{ day.height }}%"></div></div>
-                    <small>{{ day.label }}</small>
-                </div>
-                {% endfor %}
-            </div>
-            <div class="sc-chart-footer"><i class="bi bi-info-circle"></i> Chart uses live booking timestamps stored in the database.</div>
-        </section></div>
-
-        <div class="col-xl-5"><section class="sc-panel h-100">
-            <div class="sc-panel-heading"><div><h2><i class="bi bi-pie-chart-fill me-2 text-primary"></i>Delivery Status</h2><p>Current shipment lifecycle breakdown</p></div></div>
-            {% set green_pct = (100 * delivered / total_shipments) if total_shipments else 0 %}
-            {% set blue_pct = (100 * in_transit / total_shipments) if total_shipments else 0 %}
-            {% set red_pct = (100 * failed / total_shipments) if total_shipments else 0 %}
-            {% set other = total_shipments - delivered - in_transit - failed %}
-            <div class="sc-status-layout">
-                <div class="sc-donut" style="--green-end: {{ green_pct }}%; --blue-end: {{ green_pct + blue_pct }}%; --red-end: {{ green_pct + blue_pct + red_pct }}%;" role="img" aria-label="{{ delivered }} delivered, {{ in_transit }} in transit, {{ failed }} failed, {{ other }} other">
-                    <div><strong>{{ total_shipments }}</strong><small>Total</small></div>
-                </div>
-                <div class="sc-legend">
-                    <div><span><b class="sc-dot sc-dot-green"></b>Delivered</span><strong>{{ delivered }}</strong></div>
-                    <div><span><b class="sc-dot sc-dot-blue"></b>In Transit</span><strong>{{ in_transit }}</strong></div>
-                    <div><span><b class="sc-dot sc-dot-red"></b>Failed</span><strong>{{ failed }}</strong></div>
-                    <div><span><b class="sc-dot sc-dot-gray"></b>Booking / Pickup</span><strong>{{ other }}</strong></div>
-                </div>
-            </div>
-        </section></div>
-    </div>
-
-    {% if three_demo_bookings %}
-    <!-- Academic Viva Demo Bookings Panel (Dedicated 3-Scenario Viva Showcase) -->
-    <div class="card border-primary-subtle shadow-sm mb-4 rounded-4 overflow-hidden">
-        <div class="card-header bg-primary-subtle d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="fw-bold text-primary small"><i class="bi bi-mortarboard-fill me-1"></i> Academic Viva Test Bookings (3 Core Scenarios)</span>
-            <span class="badge bg-primary">3 Live Bookings</span>
+    <div class="col-xl-5"><section class="panel h-100 mb-0">
+      <div class="panel-head"><h2>Delivery status breakdown</h2></div>
+      {% set green_pct = (100 * delivered / total_shipments) if total_shipments else 0 %}
+      {% set blue_pct = (100 * in_transit / total_shipments) if total_shipments else 0 %}
+      {% set red_pct = (100 * failed / total_shipments) if total_shipments else 0 %}
+      {% set other = total_shipments - delivered - in_transit - failed %}
+      <div class="sc-status-layout">
+        <div class="sc-donut" style="--green-end: {{ green_pct }}%; --blue-end: {{ green_pct + blue_pct }}%; --red-end: {{ green_pct + blue_pct + red_pct }}%;" role="img" aria-label="{{ delivered }} delivered, {{ in_transit }} in transit, {{ failed }} failed, {{ other }} other">
+          <div><strong>{{ total_shipments }}</strong><small>Total</small></div>
         </div>
-        <div class="table-responsive">
-            <table class="table table-hover table-sm mb-0 align-middle">
-                <thead class="table-light">
-                    <tr>
-                        <th class="ps-3">Scenario</th>
-                        <th>Tracking Number</th>
-                        <th>Stage / Status</th>
-                        <th>Consignment</th>
-                        <th>Route</th>
-                        <th>Fare</th>
-                        <th>Invoice</th>
-                        <th class="pe-3 text-end">Inspect</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for tb in three_demo_bookings %}
-                    <tr>
-                        <td class="ps-3"><span class="badge bg-dark font-monospace">{{ tb.ref }}</span></td>
-                        <td><a href="{{ url_for('tracking.view', tracking_number=tb.tracking_number) }}" class="fw-bold text-decoration-none font-monospace">{{ tb.tracking_number }}</a></td>
-                        <td>{{ ui.render_badge(tb.status) }}</td>
-                        <td>{{ tb.item }} <small class="text-muted">({{ tb.weight_grams }}g)</small></td>
-                        <td><small>{{ tb.origin }} &rarr; {{ tb.destination }}</small></td>
-                        <td class="fw-semibold">{{ paisa_to_pkr(tb.total_charge_paisa) }}</td>
-                        <td>
-                            {% if tb.invoice_number and tb.invoice_id and caps.can_view_invoices %}
-                            <a href="{{ url_for('finance.invoice_detail', invoice_id=tb.invoice_id) }}" class="badge {% if tb.invoice_status == 'PAID' %}bg-success{% else %}bg-secondary{% endif %} text-decoration-none" title="View Invoice">
-                                {{ tb.invoice_status }}
-                            </a>
-                            {% else %}
-                            <span class="text-muted small">—</span>
-                            {% endif %}
-                        </td>
-                        <td class="pe-3 text-end">
-                            <a href="{{ url_for('shipments.show', shipment_id=tb.shipment_id) }}" class="btn btn-outline-primary btn-sm py-0 px-2" title="View details"><i class="bi bi-eye"></i></a>
-                            <a href="{{ url_for('tracking.view', tracking_number=tb.tracking_number) }}" class="btn btn-outline-secondary btn-sm py-0 px-2" title="Track timeline"><i class="bi bi-geo-alt"></i></a>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+        <div class="sc-legend">
+          <div><span><b class="sc-dot sc-dot-green"></b>Delivered</span><strong>{{ delivered }}</strong></div>
+          <div><span><b class="sc-dot sc-dot-blue"></b>In Transit</span><strong>{{ in_transit }}</strong></div>
+          <div><span><b class="sc-dot sc-dot-red"></b>Failed</span><strong>{{ failed }}</strong></div>
+          <div><span><b class="sc-dot sc-dot-gray"></b>Booking / Pickup</span><strong>{{ other }}</strong></div>
         </div>
-    </div>
-    {% elif showcase_entries %}
-    <!-- Academic Showcase Demo Panel (Only visible for the dedicated demo account) -->
-    <div class="card border-primary-subtle shadow-sm mb-4 rounded-4 overflow-hidden">
-        <div class="card-header bg-primary-subtle d-flex justify-content-between align-items-center py-2 px-3">
-            <span class="fw-bold text-primary small"><i class="bi bi-mortarboard-fill me-1"></i> Academic Showcase Test Entries (University Demonstration)</span>
-            <span class="badge bg-primary">5 Stages Seeded</span>
-        </div>
-        <div class="table-responsive">
-            <table class="table table-hover table-sm mb-0 align-middle">
-                <thead class="table-light">
-                    <tr>
-                        <th class="ps-3">Scenario</th>
-                        <th>Tracking Number</th>
-                        <th>Stage / Status</th>
-                        <th>Consignment</th>
-                        <th>Route</th>
-                        <th>Fare</th>
-                        <th class="pe-3 text-end">Inspect</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for se in showcase_entries %}
-                    <tr>
-                        <td class="ps-3"><span class="badge bg-dark">{{ se.ref }}</span></td>
-                        <td><a href="{{ url_for('tracking.view', tracking_number=se.tracking_number) }}" class="fw-bold text-decoration-none font-monospace">{{ se.tracking_number }}</a></td>
-                        <td>{{ ui.render_badge(se.status) }}</td>
-                        <td>{{ se.item }} <small class="text-muted">({{ se.weight_grams }}g)</small></td>
-                        <td><small>{{ se.origin }} &rarr; {{ se.destination }}</small></td>
-                        <td class="fw-semibold">{{ paisa_to_pkr(se.total_charge_paisa) }}</td>
-                        <td class="pe-3 text-end">
-                            <a href="{{ url_for('shipments.show', shipment_id=se.shipment_id) }}" class="btn btn-outline-primary btn-sm py-0 px-2" title="View details"><i class="bi bi-eye"></i></a>
-                            <a href="{{ url_for('tracking.view', tracking_number=se.tracking_number) }}" class="btn btn-outline-secondary btn-sm py-0 px-2" title="Track timeline"><i class="bi bi-geo-alt"></i></a>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-    {% endif %}
-
-    <!-- Role-Specific Live Operational Queues -->
-    <div class="row g-3 mb-4">
-        {% if is_driver %}
-        <div class="col-12"><section class="sc-panel">
-            <div class="sc-panel-heading">
-                <div><h2><i class="bi bi-truck me-2 text-primary"></i>My Delivery Routes</h2><p>Assigned route runs and stop counts</p></div>
-                <a href="{{ url_for('drivers.my_runs') }}" class="sc-text-link">Open Runsheet <i class="bi bi-arrow-right"></i></a>
-            </div>
-            <div class="table-responsive">
-                <table class="table sc-table align-middle mb-0">
-                    <thead><tr><th>Route Code</th><th>Date</th><th>Branch</th><th>Vehicle</th><th>Stops</th><th>Status</th></tr></thead>
-                    <tbody>
-                    {% for r in driver_routes %}
-                    <tr>
-                        <td class="fw-semibold font-monospace">{{ r.route_code }}</td>
-                        <td>{{ r.route_date }}</td>
-                        <td>{{ r.branch.name if r.branch else '—' }}</td>
-                        <td>{{ r.vehicle.plate_number if r.vehicle else '—' }}</td>
-                        <td>{{ r.stops|length }}</td>
-                        <td>{{ ui.render_badge(r.route_status) }}</td>
-                    </tr>
-                    {% else %}
-                    <tr><td colspan="6" class="text-center py-4 sc-muted">No routes assigned to your driver profile yet.</td></tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </section></div>
-        {% endif %}
-
-        {% if is_super or is_bm or is_disp or is_ba %}
-        <div class="col-xl-6"><section class="sc-panel h-100">
-            <div class="sc-panel-heading">
-                <div><h2><i class="bi bi-clock-history me-2 text-primary"></i>Pending Pickup Queue</h2><p>Bookings awaiting driver collection</p></div>
-                <a href="{{ url_for('shipments.index') }}" class="sc-text-link">Shipments <i class="bi bi-arrow-right"></i></a>
-            </div>
-            <div class="table-responsive">
-                <table class="table sc-table align-middle mb-0">
-                    <thead><tr><th>Tracking #</th><th>Sender</th><th>City</th><th>Status</th></tr></thead>
-                    <tbody>
-                    {% for pr in pending_pickups %}
-                    <tr>
-                        <td><a class="sc-text-link" href="{{ url_for('shipments.show', shipment_id=pr.shipment_id) }}">{{ pr.shipment.tracking_number }}</a></td>
-                        <td>{{ pr.pickup_address.person_name if pr.pickup_address else '—' }}</td>
-                        <td>{{ pr.pickup_address.city if pr.pickup_address else '—' }}</td>
-                        <td>{{ ui.render_badge(pr.pickup_status) }}</td>
-                    </tr>
-                    {% else %}
-                    <tr><td colspan="4" class="text-center py-4 sc-muted">All scheduled pickups have been assigned.</td></tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </section></div>
-        {% endif %}
-
-        {% if is_super or is_bm or is_hub %}
-        <div class="col-xl-6"><section class="sc-panel h-100">
-            <div class="sc-panel-heading">
-                <div><h2><i class="bi bi-arrow-left-right me-2 text-primary"></i>Active Inter-Hub Transfers</h2><p>Linehaul parcels currently in transit</p></div>
-                <a href="{{ url_for('hubs.transfers') }}" class="sc-text-link">Hub Console <i class="bi bi-arrow-right"></i></a>
-            </div>
-            <div class="table-responsive">
-                <table class="table sc-table align-middle mb-0">
-                    <thead><tr><th>Tracking #</th><th>From Hub</th><th>To Hub</th><th>Status</th></tr></thead>
-                    <tbody>
-                    {% for tr in active_transfers %}
-                    <tr>
-                        <td><a class="sc-text-link" href="{{ url_for('shipments.show', shipment_id=tr.shipment_id) }}">{{ tr.shipment.tracking_number }}</a></td>
-                        <td>{{ tr.from_hub.name if tr.from_hub else '—' }}</td>
-                        <td>{{ tr.to_hub.name if tr.to_hub else '—' }}</td>
-                        <td>{{ ui.render_badge(tr.transfer_status) }}</td>
-                    </tr>
-                    {% else %}
-                    <tr><td colspan="4" class="text-center py-4 sc-muted">No active inter-hub transfers in transit.</td></tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </section></div>
-        {% endif %}
-
-        {% if is_super or is_bm or is_disp %}
-        <div class="col-xl-6"><section class="sc-panel h-100">
-            <div class="sc-panel-heading">
-                <div><h2><i class="bi bi-signpost-split me-2 text-primary"></i>Active Dispatch Routes</h2><p>Planned &amp; active last-mile delivery runs</p></div>
-                <a href="{{ url_for('dispatch.routes') }}" class="sc-text-link">Manage Routes <i class="bi bi-arrow-right"></i></a>
-            </div>
-            <div class="table-responsive">
-                <table class="table sc-table align-middle mb-0">
-                    <thead><tr><th>Route</th><th>Driver</th><th>Vehicle</th><th>Stops</th><th>Status</th></tr></thead>
-                    <tbody>
-                    {% for rt in active_routes %}
-                    <tr>
-                        <td><a class="sc-text-link" href="{{ url_for('dispatch.route_detail', route_id=rt.id) }}">{{ rt.route_code }}</a></td>
-                        <td>{{ rt.driver.employee.user.full_name if rt.driver and rt.driver.employee and rt.driver.employee.user else '—' }}</td>
-                        <td>{{ rt.vehicle.plate_number if rt.vehicle else '—' }}</td>
-                        <td>{{ rt.stops|length }}</td>
-                        <td>{{ ui.render_badge(rt.route_status) }}</td>
-                    </tr>
-                    {% else %}
-                    <tr><td colspan="5" class="text-center py-4 sc-muted">No active dispatch routes scheduled.</td></tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </section></div>
-        {% endif %}
-
-        {% if is_cust or is_fin or is_super or is_bm %}
-        <div class="col-xl-6"><section class="sc-panel h-100">
-            <div class="sc-panel-heading">
-                <div><h2><i class="bi bi-receipt me-2 text-primary"></i>{% if is_cust %}My Invoices{% else %}Receivables &amp; Invoices{% endif %}</h2><p>Latest billing &amp; settlement records</p></div>
-                <a href="{{ url_for('finance.invoices') }}" class="sc-text-link">All Invoices <i class="bi bi-arrow-right"></i></a>
-            </div>
-            <div class="table-responsive">
-                <table class="table sc-table align-middle mb-0">
-                    <thead><tr><th>Invoice #</th><th>Total</th><th>Due</th><th>Status</th></tr></thead>
-                    <tbody>
-                    {% for inv in recent_invoices %}
-                    <tr>
-                        <td><a class="sc-text-link" href="{{ url_for('finance.invoice_detail', invoice_id=inv.id) }}">{{ inv.invoice_number }}</a></td>
-                        <td class="fw-semibold">{{ paisa_to_pkr(inv.total_paisa) }}</td>
-                        <td>{{ paisa_to_pkr(inv.amount_due_paisa) }}</td>
-                        <td>{{ ui.render_badge(inv.invoice_status) }}</td>
-                    </tr>
-                    {% else %}
-                    <tr><td colspan="4" class="text-center py-4 sc-muted">No invoices available.</td></tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </section></div>
-        {% endif %}
-
-        {% if is_cust or is_supp or is_super or is_bm %}
-        <div class="col-xl-6"><section class="sc-panel h-100">
-            <div class="sc-panel-heading">
-                <div><h2><i class="bi bi-headset me-2 text-primary"></i>{% if is_cust %}My Open Support Tickets{% else %}Support Ticket Queue{% endif %}</h2><p>Active inquiries needing attention</p></div>
-                <a href="{{ url_for('support.tickets') }}" class="sc-text-link">Ticket Desk <i class="bi bi-arrow-right"></i></a>
-            </div>
-            <div class="table-responsive">
-                <table class="table sc-table align-middle mb-0">
-                    <thead><tr><th>Ticket #</th><th>Subject</th><th>Priority</th><th>Status</th></tr></thead>
-                    <tbody>
-                    {% for tk in recent_tickets %}
-                    <tr>
-                        <td><a class="sc-text-link" href="{{ url_for('support.ticket_detail', ticket_id=tk.id) }}">{{ tk.ticket_number }}</a></td>
-                        <td>{{ tk.subject[:42] }}{% if tk.subject|length > 42 %}…{% endif %}</td>
-                        <td><span class="badge {% if tk.priority in ['HIGH', 'URGENT'] %}bg-danger{% else %}bg-secondary{% endif %}">{{ tk.priority }}</span></td>
-                        <td>{{ ui.render_badge(tk.ticket_status) }}</td>
-                    </tr>
-                    {% else %}
-                    <tr><td colspan="4" class="text-center py-4 sc-muted">No open support tickets.</td></tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </section></div>
-        {% endif %}
-
-        {% if is_super %}
-        <div class="col-xl-6"><section class="sc-panel h-100">
-            <div class="sc-panel-heading">
-                <div><h2><i class="bi bi-journal-text me-2 text-primary"></i>Recent System Audit Log</h2><p>Latest security and operational state changes</p></div>
-                <a href="{{ url_for('admin.audit_logs') }}" class="sc-text-link">Full Audit Log <i class="bi bi-arrow-right"></i></a>
-            </div>
-            <div class="table-responsive">
-                <table class="table sc-table align-middle mb-0">
-                    <thead><tr><th>Action</th><th>Entity</th><th>Actor</th><th>Time</th></tr></thead>
-                    <tbody>
-                    {% for log in recent_audit_logs %}
-                    <tr>
-                        <td><span class="badge bg-dark">{{ log.action }}</span></td>
-                        <td class="font-monospace">{{ log.entity_type }}#{{ log.entity_id }}</td>
-                        <td>{{ log.actor.full_name if log.actor else 'System' }}</td>
-                        <td>{{ format_datetime(log.occurred_at) }}</td>
-                    </tr>
-                    {% else %}
-                    <tr><td colspan="4" class="text-center py-4 sc-muted">No audit events logged yet.</td></tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </section></div>
-        {% endif %}
-    </div>
-
-    <!-- Latest parcel table -->
-    <section class="sc-panel mb-4">
-        <div class="sc-panel-heading">
-            <div><h2><i class="bi bi-boxes me-2 text-primary"></i>Recent Shipments</h2><p>The latest parcels available to your account</p></div>
-            <a href="{{ url_for('shipments.index') }}" class="sc-text-link">View All <i class="bi bi-arrow-right"></i></a>
-        </div>
-        <div class="table-responsive">
-            <table class="table sc-table align-middle mb-0">
-                <thead><tr><th>Tracking Number</th><th>Customer</th><th>Origin Branch</th><th>Service</th><th>Status</th><th>Charge</th><th></th></tr></thead>
-                <tbody>
-                {% for shipment in recent_shipments %}
-                <tr>
-                    <td><a class="sc-text-link" href="{{ url_for('shipments.show', shipment_id=shipment.id) }}">{{ shipment.tracking_number }}</a></td>
-                    <td>{{ shipment.customer.full_name }}</td>
-                    <td>{{ shipment.origin_branch.name }}</td>
-                    <td>{{ shipment.service_type.name }}</td>
-                    <td>{{ ui.render_badge(shipment.shipment_status) }}</td>
-                    <td class="fw-semibold">{{ paisa_to_pkr(shipment.total_charge_paisa) }}</td>
-                    <td><a href="{{ url_for('shipments.show', shipment_id=shipment.id) }}" class="btn btn-sm sc-btn-outline" aria-label="View parcel details"><i class="bi bi-arrow-up-right"></i></a></td>
-                </tr>
-                {% else %}
-                <tr><td colspan="7" class="text-center py-5">
-                    <i class="bi bi-box-seam fs-2 text-secondary d-block mb-2"></i>
-                    <strong>No parcels yet</strong><p class="sc-muted small mb-2">When a parcel is booked, its details will appear here.</p>
-                    {% if caps.can_book_shipment %}<a href="{{ url_for('shipments.new') }}" class="btn sc-btn-primary btn-sm">Book your first parcel</a>{% endif %}
-                </td></tr>
-                {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </section>
-
-    <!-- Role-gated quick links (only authorized modules appear) -->
-    <div class="row g-3 mb-2">
-        {% if caps.can_book_shipment %}<div class="col-md-4"><a class="sc-quick" href="{{ url_for('shipments.new') }}"><i class="bi bi-plus-square"></i><span><strong>Book a Parcel</strong><small>Create a new shipment</small></span><i class="bi bi-chevron-right"></i></a></div>{% endif %}
-        {% if caps.can_scan_hubs %}<div class="col-md-4"><a class="sc-quick" href="{{ url_for('hubs.scans') }}"><i class="bi bi-upc-scan"></i><span><strong>Hub Barcode Scans</strong><small>Log inbound &amp; outbound scans</small></span><i class="bi bi-chevron-right"></i></a></div>{% endif %}
-        {% if caps.can_manage_routes %}<div class="col-md-4"><a class="sc-quick" href="{{ url_for('dispatch.routes') }}"><i class="bi bi-signpost-split"></i><span><strong>Dispatch Routes</strong><small>Assign drivers &amp; route stops</small></span><i class="bi bi-chevron-right"></i></a></div>{% endif %}
-        {% if caps.can_view_driver_workspace %}<div class="col-md-4"><a class="sc-quick" href="{{ url_for('drivers.my_runs') }}"><i class="bi bi-truck"></i><span><strong>Driver Workspace</strong><small>Record delivery attempts &amp; proof</small></span><i class="bi bi-chevron-right"></i></a></div>{% endif %}
-        {% if caps.can_view_cod %}<div class="col-md-4"><a class="sc-quick" href="{{ url_for('finance.cod_summary') }}"><i class="bi bi-cash-stack"></i><span><strong>COD Reconciliation</strong><small>Remit collected COD balances</small></span><i class="bi bi-chevron-right"></i></a></div>{% endif %}
-        {% if caps.can_view_staff %}<div class="col-md-4"><a class="sc-quick" href="{{ url_for('admin.users') }}"><i class="bi bi-shield-lock"></i><span><strong>Staff &amp; RBAC</strong><small>Manage roles &amp; branch staff</small></span><i class="bi bi-chevron-right"></i></a></div>{% endif %}
-        <div class="col-md-4"><a class="sc-quick" href="{{ url_for('catalog.calculator') }}"><i class="bi bi-calculator"></i><span><strong>Rate Calculator</strong><small>Estimate delivery charges</small></span><i class="bi bi-chevron-right"></i></a></div>
-        <div class="col-md-4"><a class="sc-quick" href="{{ url_for('support.tickets') }}"><i class="bi bi-chat-left-text"></i><span><strong>Customer Support</strong><small>Manage your support tickets</small></span><i class="bi bi-chevron-right"></i></a></div>
-    </div>
+      </div>
+    </section></div>
+  </div>
 </div>
 {% endblock %}

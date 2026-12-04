@@ -25,8 +25,8 @@ def test_viva_login_picker_disabled_by_default(client, app):
     html = resp.get_data(as_text=True)
 
     assert "demo-account-picker" not in html
-    assert "Quick Test Account" not in html
-    assert "Viva only" not in html
+    assert "Quick test account" not in html
+    assert "Demo" not in html or 'class="lg-tag"' not in html
 
 
 def test_viva_login_picker_enabled_default_candidates(client, app):
@@ -39,9 +39,9 @@ def test_viva_login_picker_enabled_default_candidates(client, app):
     html = resp.get_data(as_text=True)
 
     assert "demo-account-picker" in html
-    assert "Quick Test Account" in html
-    assert "Viva only" in html
-    assert "Select a demo role..." in html
+    assert "Quick test account" in html
+    assert "Demo" in html
+    assert "Select a role" in html
 
     # Existing active accounts in the test db should appear
     with app.app_context():

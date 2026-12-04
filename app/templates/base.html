@@ -7,15 +7,13 @@
     <!-- Bootstrap 5 CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app-shell.css') }}">
     <style>
         :root {
             --sc-primary: #1e3a8a;
             --sc-primary-hover: #1e40af;
             --sc-accent: #f59e0b;
             --sc-bg: #f8fafc;
-            --sc-sidebar-bg: #0f172a;
-            --sc-sidebar-text: #94a3b8;
-            --sc-sidebar-hover: #ffffff;
         }
         body {
             background-color: var(--sc-bg);
@@ -29,47 +27,6 @@
             font-weight: 700;
             letter-spacing: -0.5px;
             color: #fff !important;
-        }
-        .sidebar {
-            background-color: var(--sc-sidebar-bg);
-            min-height: calc(100vh - 56px);
-            height: auto;
-            overflow-y: visible;
-            padding-top: 1rem;
-        }
-        /* Fixed sidebar: stays in view and scrolls on its own; only the main content scrolls with the page */
-        @media (min-width: 768px) {
-            .sidebar {
-                position: sticky;
-                top: 56px;
-                align-self: flex-start;
-                height: calc(100vh - 56px);
-                min-height: 0;
-                overflow-y: auto;
-                overflow-x: hidden;
-            }
-        }
-        .sidebar .nav-link {
-            color: var(--sc-sidebar-text);
-            font-size: 0.95rem;
-            padding: 0.65rem 1.25rem;
-            border-radius: 0.375rem;
-            margin: 0.15rem 0.75rem;
-            display: flex;
-            align-items: center;
-            gap: 0.65rem;
-        }
-        .sidebar .nav-link:hover, .sidebar .nav-link.active {
-            color: var(--sc-sidebar-hover);
-            background-color: rgba(255, 255, 255, 0.08);
-        }
-        .sidebar .section-header {
-            font-size: 0.75rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: #64748b;
-            padding: 0.75rem 1.5rem 0.25rem;
-            font-weight: 600;
         }
         .card-stat {
             border: 1px solid #e2e8f0;
@@ -91,8 +48,8 @@
             margin-top: auto;
             background: #ffffff;
             border-top: 1px solid #e2e8f0;
-            padding: 1rem 0;
-            font-size: 0.875rem;
+            padding: 0.85rem 0;
+            font-size: 0.85rem;
             color: #64748b;
         }
     </style>
@@ -148,202 +105,208 @@
     </nav>
 
     <!-- App Body Layout -->
-    <div class="container-fluid">
-        <div class="row">
-            {% if current_user.is_authenticated %}
-            <!-- Left Sidebar Navigation -->
-            <nav class="col-md-3 col-lg-2 d-md-block sidebar collapse" id="sidebarMenu">
-                <div class="pt-2">
-                    <ul class="nav flex-column">
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('main.index') }}">
-                                <i class="bi bi-speedometer2"></i> Dashboard
-                            </a>
-                        </li>
+    {% if current_user.is_authenticated %}
+    <div class="app-shell">
+        <aside class="app-side">
+            <nav class="app-side-inner" id="sidebarMenu">
+                <ul class="nav flex-column">
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('main.index') }}">
+                            <i class="bi bi-speedometer2"></i> Dashboard
+                        </a>
+                    </li>
 
-                        {% if caps.show_customer_section %}
-                        <div class="section-header">Customer Portal</div>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('shipments.new') }}">
-                                <i class="bi bi-plus-circle text-warning"></i> Book a Parcel
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('shipments.index') }}">
-                                <i class="bi bi-box-seam"></i> My Parcels
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('tracking.search') }}">
-                                <i class="bi bi-search"></i> Track Consignment
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('catalog.calculator') }}">
-                                <i class="bi bi-calculator"></i> Rate Estimator
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('finance.invoices') }}">
-                                <i class="bi bi-receipt"></i> My Invoices
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('support.tickets') }}">
-                                <i class="bi bi-headset"></i> Support Tickets
-                            </a>
-                        </li>
-                        {% if current_user.customer %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('customers.show', customer_id=current_user.customer.id) }}">
-                                <i class="bi bi-geo-alt"></i> Saved Addresses
-                            </a>
-                        </li>
-                        {% endif %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('auth.profile') }}">
-                                <i class="bi bi-person"></i> My Profile
-                            </a>
-                        </li>
-                        {% endif %}
-
-                        {% if caps.show_desk_section %}
-                        <div class="section-header">Shipments &amp; Desk</div>
-                        {% if caps.can_view_shipments %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('shipments.index') }}">
-                                <i class="bi bi-box-seam"></i> Shipments
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if caps.can_book_shipment %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('shipments.new') }}">
-                                <i class="bi bi-plus-circle"></i> Book Parcel
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if caps.can_view_customers %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('customers.index') }}">
-                                <i class="bi bi-people"></i> Customers
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% endif %}
-
-                        {% if caps.show_ops_section %}
-                        <div class="section-header">Parcel Operations</div>
-                        {% if caps.can_transfer_hubs %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('hubs.transfers') }}">
-                                <i class="bi bi-arrow-left-right"></i> Inter-Hub Transfers
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if caps.can_manage_routes %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('dispatch.routes') }}">
-                                <i class="bi bi-signpost-split"></i> Dispatch Routes
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if caps.can_view_driver_workspace %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('drivers.my_runs') }}">
-                                <i class="bi bi-truck"></i> Driver Workspace
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% endif %}
-
-                        {% if caps.show_finance_section %}
-                        <div class="section-header">Finance &amp; Billing</div>
-                        {% if caps.can_view_invoices %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('finance.invoices') }}">
-                                <i class="bi bi-receipt"></i> Invoices
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if caps.can_view_cod %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('finance.cod_summary') }}">
-                                <i class="bi bi-cash-stack"></i> COD Reconciliation
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% endif %}
-
-                        {% if caps.show_admin_section %}
-                        <div class="section-header">Support &amp; Admin</div>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('support.tickets') }}">
-                                <i class="bi bi-ticket-detailed"></i> Support Tickets
-                            </a>
-                        </li>
-                        {% if caps.can_view_rates %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('catalog.rates') }}">
-                                <i class="bi bi-tags"></i> Rate Cards &amp; Rules
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if caps.can_view_branches %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('admin.branches') }}">
-                                <i class="bi bi-building"></i> Branches &amp; Hubs
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if caps.can_view_staff %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('admin.users') }}">
-                                <i class="bi bi-shield-lock"></i> Staff &amp; RBAC
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if caps.can_view_audit_logs %}
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ url_for('admin.audit_logs') }}">
-                                <i class="bi bi-journal-text"></i> Audit Logs
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% endif %}
-                    </ul>
-                </div>
-            </nav>
-            <main class="col-md-9 ms-sm-auto col-lg-10 px-md-4 py-4">
-            {% else %}
-            <main class="col-12 px-md-4 py-4">
-            {% endif %}
-
-                <!-- Flash Messages -->
-                {% with messages = get_flashed_messages(with_categories=true) %}
-                    {% if messages %}
-                        <div class="flash-messages mb-3">
-                            {% for category, message in messages %}
-                                <div class="alert alert-{{ category if category != 'error' else 'danger' }} alert-dismissible fade show shadow-sm" role="alert">
-                                    <i class="bi bi-info-circle-fill me-2"></i> {{ message }}
-                                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                                </div>
-                            {% endfor %}
-                        </div>
+                    {% if caps.show_customer_section %}
+                    <div class="section-header">Customer Portal</div>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('shipments.new') }}">
+                            <i class="bi bi-plus-circle text-warning"></i> Book a Parcel
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('shipments.index') }}">
+                            <i class="bi bi-box-seam"></i> My Parcels
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('tracking.search') }}">
+                            <i class="bi bi-search"></i> Track Parcel
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('catalog.calculator') }}">
+                            <i class="bi bi-calculator"></i> Rate Estimator
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('finance.invoices') }}">
+                            <i class="bi bi-receipt"></i> My Invoices
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('support.tickets') }}">
+                            <i class="bi bi-headset"></i> Support Tickets
+                        </a>
+                    </li>
+                    {% if current_user.customer %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('customers.show', customer_id=current_user.customer.id) }}">
+                            <i class="bi bi-geo-alt"></i> Saved Addresses
+                        </a>
+                    </li>
                     {% endif %}
-                {% endwith %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('auth.profile') }}">
+                            <i class="bi bi-person"></i> My Profile
+                        </a>
+                    </li>
+                    {% endif %}
 
-                <!-- Main Content Block -->
-                {% block content %}{% endblock %}
+                    {% if caps.show_desk_section %}
+                    <div class="section-header">Shipments &amp; Desk</div>
+                    {% if caps.can_view_shipments %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('shipments.index') }}">
+                            <i class="bi bi-box-seam"></i> Shipments
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% if caps.can_book_shipment %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('shipments.new') }}">
+                            <i class="bi bi-plus-circle"></i> Book Parcel
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% if caps.can_view_customers %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('customers.index') }}">
+                            <i class="bi bi-people"></i> Customers
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% endif %}
 
-            </main>
-        </div>
+                    {% if caps.show_ops_section %}
+                    <div class="section-header">Operations</div>
+                    {% if caps.can_transfer_hubs %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('hubs.transfers') }}">
+                            <i class="bi bi-arrow-left-right"></i> Hub Transfers
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% if caps.can_manage_routes %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('dispatch.routes') }}">
+                            <i class="bi bi-signpost-split"></i> Routes
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% if caps.can_view_driver_workspace %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('drivers.my_runs') }}">
+                            <i class="bi bi-truck"></i> My Runs
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% endif %}
+
+                    {% if caps.show_finance_section %}
+                    <div class="section-header">Finance</div>
+                    {% if caps.can_view_invoices %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('finance.invoices') }}">
+                            <i class="bi bi-receipt"></i> Invoices
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% if caps.can_view_cod %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('finance.cod_summary') }}">
+                            <i class="bi bi-cash-stack"></i> COD
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% endif %}
+
+                    {% if caps.show_admin_section %}
+                    <div class="section-header">Support &amp; Admin</div>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('support.tickets') }}">
+                            <i class="bi bi-ticket-detailed"></i> Support Tickets
+                        </a>
+                    </li>
+                    {% if caps.can_manage_tickets %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('support.feedback_list') }}">
+                            <i class="bi bi-star"></i> Feedback
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% if caps.can_view_rates %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('catalog.rates') }}">
+                            <i class="bi bi-tags"></i> Rate Cards
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% if caps.can_view_branches %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('admin.branches') }}">
+                            <i class="bi bi-building"></i> Branches &amp; Hubs
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% if caps.can_view_staff %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('admin.users') }}">
+                            <i class="bi bi-shield-lock"></i> Staff
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% if caps.can_view_audit_logs %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('admin.audit_logs') }}">
+                            <i class="bi bi-journal-text"></i> Audit Logs
+                        </a>
+                    </li>
+                    {% endif %}
+                    {% endif %}
+                </ul>
+            </nav>
+        </aside>
+        <main class="app-main">
+    {% else %}
+        <main class="app-main">
+    {% endif %}
+
+            <!-- Flash Messages -->
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <div class="flash-messages mb-3">
+                        {% for category, message in messages %}
+                            <div class="alert alert-{{ category if category != 'error' else 'danger' }} alert-dismissible fade show shadow-sm" role="alert">
+                                <i class="bi bi-info-circle-fill me-2"></i> {{ message }}
+                                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+
+            <!-- Main Content Block -->
+            {% block content %}{% endblock %}
+
+        </main>
+    {% if current_user.is_authenticated %}
     </div>
+    {% endif %}
 
     <!-- Footer -->
     <footer>
         <div class="container-fluid px-4 d-flex flex-wrap justify-content-between align-items-center">
-            <span class="text-muted">&copy; 2026 Smart Courier & Parcel Delivery Management System (55 Relational Tables).</span>
+            <span class="text-muted">&copy; 2026 Smart Courier & Parcel Delivery Management System (56 Relational Tables).</span>
             <span class="text-muted"><i class="bi bi-check-circle-fill text-success me-1"></i> {{ db_engine_name }} Relational Engine Active</span>
         </div>
     </footer>

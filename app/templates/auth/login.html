@@ -1,124 +1,63 @@
 {% extends "base.html" %}
 {% block title %}Sign In{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/modern-ui.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/login-pro.css') }}">
-{% endblock %}
-
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">{% endblock %}
 {% block content %}
-<div class="lx-page">
-  <!-- HERO (static, single-page) -->
-  <section class="lx-hero">
-    <div>
-      <div class="lx-brand"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
-      <p class="lx-eyebrow">PAKISTAN-WIDE PARCEL LOGISTICS</p>
-      <h1 class="lx-title">Book. Track.<br><em>Delivered</em> across Pakistan.</h1>
-      <p class="lx-sub">From Karachi to Islamabad — book parcels, follow every hub scan, and manage Cash on Delivery with full audit transparency.</p>
-    </div>
-
-    <div class="lx-corridor" aria-hidden="true">
-      <div class="lx-corridor-head">
-        <span><i class="bi bi-layers"></i> Unified Courier Platform</span>
-        <span class="lx-badge-live">Customer to Admin</span>
-      </div>
-      <div class="lx-corridor-route">
-        <div class="lx-stop"><span class="lx-dot"></span><strong>Book</strong><small>Customer &amp; Desk</small></div>
-        <div class="lx-line"></div>
-        <div class="lx-stop"><span class="lx-dot"></span><strong>Sort &amp; Route</strong><small>Hubs &amp; Dispatch</small></div>
-        <div class="lx-line"></div>
-        <div class="lx-stop"><span class="lx-dot"></span><strong>Deliver</strong><small>POD &amp; COD Ledger</small></div>
-      </div>
-    </div>
-
-    <div class="lx-features">
-      <div><i class="bi bi-box-seam"></i><b>Customer Portal</b><span>Book parcels &amp; track live</span></div>
-      <div><i class="bi bi-truck"></i><b>Hub &amp; Fleet Ops</b><span>Scans, transfers &amp; routes</span></div>
-      <div><i class="bi bi-cash-stack"></i><b>Finance &amp; COD</b><span>Invoices, payments &amp; remit</span></div>
-      <div><i class="bi bi-shield-check"></i><b>Role-Based Access</b><span>9 isolated operational roles</span></div>
-    </div>
+<div class="lg">
+  <section class="lg-brand">
+    <div class="lg-logo"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
+    <h1>Parcel delivery management</h1>
+    <p>Book shipments, track deliveries and manage operations in one place.</p>
   </section>
 
-  <!-- SIGN-IN PANEL -->
-  <section class="lx-panel">
-    <div class="lx-card">
-      <div class="lx-card-logo"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
-      <h2>Welcome back</h2>
-      <p class="lx-muted">Sign in to manage your parcels and deliveries.</p>
-
+  <section class="lg-form">
+    <div class="lg-card">
+      <h2>Sign in</h2>
+      <p class="lg-sub">Enter your account details to continue.</p>
       <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}" novalidate>
         {{ form.hidden_tag() }}
 
         {% if demo_accounts %}
-        <div class="lx-picker-box">
-          <label for="demo-account-picker" class="lx-picker-label">
-            <span>Quick Test Account</span>
-            <span class="badge bg-warning text-dark">Viva only</span>
-          </label>
-          <select id="demo-account-picker" class="form-select form-select-sm lx-select" aria-describedby="demo-account-help">
-            <option value="">Select a demo role...</option>
-            {% for account in demo_accounts %}
-            <option value="{{ account.email }}">{{ account.role }}{% if account.label %} — {{ account.label }}{% endif %}</option>
-            {% endfor %}
-          </select>
-          <div id="demo-account-help" class="lx-picker-help">Fills the email only. Your password is still required.</div>
-        </div>
+        <label class="lg-label" for="demo-account-picker">Quick test account <span class="lg-tag">Demo</span></label>
+        <select id="demo-account-picker" class="lg-input">
+          <option value="">Select a role…</option>
+          {% for a in demo_accounts %}<option value="{{ a.email }}">{{ a.role }}{% if a.label %} — {{ a.label }}{% endif %}</option>{% endfor %}
+        </select>
+        <div class="lg-help">Fills the email only. Password is still required.</div>
         {% endif %}
 
-        <label class="lx-label" for="{{ form.email.id }}">Email address</label>
-        <div class="lx-input"><i class="bi bi-envelope"></i>
-          {{ form.email(placeholder="name@company.pk", autocomplete="username") }}</div>
-        {% for e in form.email.errors %}<div class="lx-err">{{ e }}</div>{% endfor %}
+        <label class="lg-label" for="{{ form.email.id }}">Email</label>
+        {{ form.email(class="lg-input", placeholder="name@company.com", autocomplete="username") }}
+        {% for e in form.email.errors %}<div class="lg-err">{{ e }}</div>{% endfor %}
 
-        <label class="lx-label" for="{{ form.password.id }}">Password</label>
-        <div class="lx-input"><i class="bi bi-lock"></i>
-          {{ form.password(placeholder="Enter your password", autocomplete="current-password") }}
-          <button type="button" id="lxToggle" class="lx-eye" aria-label="Show password"><i class="bi bi-eye"></i></button></div>
-        {% for e in form.password.errors %}<div class="lx-err">{{ e }}</div>{% endfor %}
-
-        <div class="lx-row">
-          <label class="lx-check">{{ form.remember_me() }} <span>Remember me</span></label>
+        <label class="lg-label" for="{{ form.password.id }}">Password</label>
+        <div class="lg-pw">
+          {{ form.password(class="lg-input", placeholder="Password", autocomplete="current-password") }}
+          <button type="button" id="pw-toggle" aria-label="Show password"><i class="bi bi-eye"></i></button>
         </div>
+        {% for e in form.password.errors %}<div class="lg-err">{{ e }}</div>{% endfor %}
 
-        <button type="submit" class="lx-btn-primary">Sign in <i class="bi bi-arrow-right"></i></button>
+        <label class="lg-check">{{ form.remember_me() }} Remember me</label>
+        {{ form.submit(class="lg-btn") }}
       </form>
 
-      <a href="{{ url_for('auth.register') }}" class="lx-btn-ghost">Create customer account</a>
-
-      <div class="lx-divider"><span>or track a parcel</span></div>
-      <form method="GET" action="{{ url_for('tracking.search') }}" class="lx-track">
-        <i class="bi bi-search"></i>
-        <input type="text" name="tracking_number" placeholder="Enter tracking number" required aria-label="Tracking number">
+      <a class="lg-btn-ghost" href="{{ url_for('auth.register') }}">Create customer account</a>
+      <div class="lg-or"><span>Track a parcel</span></div>
+      <form method="GET" action="{{ url_for('tracking.search') }}" class="lg-track">
+        <input type="text" name="tracking_number" placeholder="Tracking number" required aria-label="Tracking number">
         <button type="submit" aria-label="Track"><i class="bi bi-arrow-right"></i></button>
       </form>
     </div>
   </section>
 </div>
-
 <script>
-  document.getElementById('lxToggle')?.addEventListener('click', function () {
-    const i = document.getElementById('{{ form.password.id }}');
-    if (!i) return;
-    const show = i.type === 'password';
-    i.type = show ? 'text' : 'password';
-    this.querySelector('i').className = show ? 'bi bi-eye-slash' : 'bi bi-eye';
-  });
+document.addEventListener('DOMContentLoaded', function () {
+  var w = document.getElementById('{{ form.password.id }}');
+  {% if demo_accounts %}
+  var p = document.getElementById('demo-account-picker'), e = document.getElementById('{{ form.email.id }}');
+  if (p && e && w) p.addEventListener('change', function () { if (this.value) e.value = this.value; w.value = ''; w.focus(); });
+  {% endif %}
+  var t = document.getElementById('pw-toggle');
+  if (t && w) t.addEventListener('click', function () { var s = w.type === 'password'; w.type = s ? 'text' : 'password'; t.firstElementChild.className = s ? 'bi bi-eye-slash' : 'bi bi-eye'; });
+});
 </script>
-{% if demo_accounts %}
-<script>
-  document.addEventListener('DOMContentLoaded', function () {
-    const picker = document.getElementById('demo-account-picker');
-    const emailInput = document.getElementById('{{ form.email.id }}');
-    const passInput = document.getElementById('{{ form.password.id }}');
-    if (picker && emailInput && passInput) {
-      picker.addEventListener('change', function () {
-        if (this.value) {
-          emailInput.value = this.value;
-        }
-        passInput.value = '';
-        passInput.focus();
-      });
-    }
-  });
-</script>
-{% endif %}
 {% endblock %}

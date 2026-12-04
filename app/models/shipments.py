@@ -54,6 +54,7 @@ class Shipment(AuditMixin, db.Model):
     delivery_attempts = db.relationship("DeliveryAttempt", foreign_keys="DeliveryAttempt.shipment_id", back_populates="shipment", cascade="all, delete-orphan")
     delivery_proof = db.relationship("DeliveryProof", foreign_keys="DeliveryProof.shipment_id", back_populates="shipment", uselist=False, cascade="all, delete-orphan")
     delivery_exceptions = db.relationship("DeliveryException", foreign_keys="DeliveryException.shipment_id", back_populates="shipment", cascade="all, delete-orphan")
+    feedback = db.relationship("CustomerFeedback", foreign_keys="CustomerFeedback.shipment_id", uselist=False, viewonly=True)
 
     @property
     def sender_address(self):

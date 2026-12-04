@@ -1,6 +1,6 @@
-# Entity Relationship Diagram (ERD) — 55 Business Tables
+# Entity Relationship Diagram (ERD) — 56 Business Tables
 
-This Mermaid diagram shows all 55 business tables and their primary relationship links within the Smart Courier system.
+This Mermaid diagram shows all 56 business tables and their primary relationship links within the Smart Courier system.
 
 ```mermaid
 erDiagram
@@ -93,4 +93,6 @@ erDiagram
     USERS ||--o{ NOTIFICATIONS : alerted
     NOTIFICATION_TEMPLATES ||--o{ NOTIFICATIONS : templated_by
     USERS ||--o{ AUDIT_LOGS : actions_by
+    SHIPMENTS ||--o| CUSTOMER_FEEDBACK : rated_with
+    CUSTOMERS ||--o{ CUSTOMER_FEEDBACK : submits
 ```

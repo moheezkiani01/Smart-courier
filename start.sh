@@ -21,6 +21,8 @@ fi
 if [ "${VIVA_SEED_DEMO_ACCOUNTS:-false}" = "true" ] || [ "${VIVA_LOGIN_PICKER_ENABLED:-false}" = "true" ]; then
     echo "[*] Ensuring all 9 viva demonstration accounts exist in database..."
     python -m flask --app wsgi.py seed-viva-accounts --confirm --password "${VIVA_DEMO_PASSWORD:-123}" --reset-passwords
+    echo "[*] Ensuring branch staff & Pakistani sample pack exist in database..."
+    python -m flask --app wsgi.py seed-branch-staff
 fi
 
 # Launch Gunicorn WSGI production server
