@@ -48,7 +48,7 @@ def test_a02_dashboard_kpis_scoped_for_customer(client):
     assert b"Courier Shipping Revenue" not in res.data
     assert b"Pending Merchant COD" not in res.data
     assert b"Balance due" in res.data
-    assert b"My tickets" in res.data
+    assert b"Get support" in res.data
     client.post("/auth/logout", follow_redirects=True)
 
 def test_a03_hub_transfer_rejects_booked_shipment(app):

@@ -25,12 +25,12 @@ def _login(client, email, password="AdminPass@1234"):
 def test_today_panel_role_and_branch_scoped(client):
     """Verify Today panel renders role-appropriate links for each operational role."""
     for email, marker in [
-        ("admin@smartcourier.pk", "Branches with late parcels"),
+        ("admin@smartcourier.pk", "Late parcels"),
         ("lahore.manager@smartcourier.pk", "Vehicles due service"),
         ("finance@smartcourier.pk", "Deposits awaiting my approval"),
         ("driver1@smartcourier.pk", "COD collections in my hand"),
         ("dispatcher.lahore@smartcourier.pk", "Licences expiring"),
-        ("customer@smartcourier.pk", "Delivered parcels to rate"),
+        ("customer@smartcourier.pk", "Rate your delivery"),
     ]:
         _login(client, email)
         res = client.get("/")

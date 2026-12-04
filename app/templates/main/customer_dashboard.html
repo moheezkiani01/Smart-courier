@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% import "macros/forms.html" as ui %}
+{% block title %}My Parcels{% endblock %}
+
+{# Friendly status pills (SS1/SS2 wording) instead of raw status codes. #}
+{% set STATUS_LABELS = {
+  'BOOKED': 'Booked', 'PICKUP_ASSIGNED': 'Pickup assigned', 'PICKED_UP': 'Picked up',
+  'AT_ORIGIN_HUB': 'At hub', 'AT_DESTINATION_HUB': 'At hub', 'IN_TRANSIT': 'In transit',
+  'OUT_FOR_DELIVERY': 'Out for delivery', 'DELIVERED': 'Delivered',
+  'DELIVERY_FAILED': 'Delivery failed', 'CANCELLED': 'Cancelled',
+  'RETURNED_TO_SENDER': 'Returned to sender'
+} %}
+{% set STATUS_TONES = {
+  'DELIVERED': 'green', 'OUT_FOR_DELIVERY': 'blue', 'IN_TRANSIT': 'blue',
+  'PICKED_UP': 'blue', 'AT_ORIGIN_HUB': 'sky', 'AT_DESTINATION_HUB': 'sky',
+  'DELIVERY_FAILED': 'red', 'CANCELLED': 'red', 'RETURNED_TO_SENDER': 'red',
+  'BOOKED': 'grey', 'PICKUP_ASSIGNED': 'grey'
+} %}
+{% macro status_pill(status) -%}
+<span class="sc-pill sc-pill-{{ STATUS_TONES.get(status, 'grey') }}">{{ STATUS_LABELS.get(status, status) }}</span>
+{%- endmacro %}
+{% set STAGE_LABELS = ['Booked', 'Picked up', 'In transit', 'Out for delivery', 'Delivered'] %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/modern-ui.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="sc-dashboard">
+  <!-- Greeting banner -->
+  <section class="sc-cust-banner">
+    <div>
+      <h1>Assalam o Alaikum, {{ first_name }}</h1>
+      <p>{{ cust_subline }}</p>
+    </div>
+    <div class="sc-cust-stats">
+      <div class="sc-cust-stat"><span>Active</span><b>{{ active_count }}</b></div>
+      <div class="sc-cust-stat"><span>Delivered</span><b>{{ delivered_count }}</b></div>
+      <div class="sc-cust-stat"><span>Balance due</span><b>{{ balance_due_str }}</b></div>
+    </div>
+    <a class="btn-amber" href="{{ url_for('shipments.new') }}"><i class="bi bi-plus-lg"></i> Book a parcel</a>
+  </section>
+
+  <div class="sc-cust-layout">
+    <div class="sc-cust-main">
+      <div class="sc-cust-head">
+        <h2>Parcels in progress</h2>
+        <a href="{{ url_for('shipments.index') }}" class="small text-decoration-none fw-semibold">View all &rarr;</a>
+      </div>
+
+      {% for p in customer_parcels %}
+      {% set s = p.shipment %}
+      <article class="sc-parcel-card">
+        <div class="sc-parcel-top">
+          <div>
+            <a class="sc-parcel-track" href="{{ url_for('tracking.view', tracking_number=s.tracking_number) }}">{{ s.tracking_number }}</a>
+            <div class="sc-parcel-item">{{ p.item }}</div>
+          </div>
+          <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="sc-parcel-route">{{ s.origin_branch.city }} &rarr; {{ s.destination_branch.city if s.destination_branch else '—' }}</span>
+            {{ status_pill(s.shipment_status) }}
+          </div>
+        </div>
+        <div class="sc-timeline">
+          <div class="sc-timeline-fill" style="width: calc({{ p.stage }} / 4 * (100% - 20px));"></div>
+          {% for i in range(5) %}
+          <div class="sc-tl-step {% if s.shipment_status == 'DELIVERY_FAILED' and i == p.stage %}failed{% elif i < p.stage %}done{% elif i == p.stage %}now{% endif %}">
+            <span class="sc-tl-dot"></span>
+            <span class="sc-tl-label">{{ STAGE_LABELS[i] }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="sc-parcel-foot">
+          <span><i class="bi bi-clock me-1"></i>{{ p.expected }}</span>
+          <a href="{{ url_for('tracking.view', tracking_number=s.tracking_number) }}">Track</a>
+        </div>
+      </article>
+      {% else %}
+      <section class="panel">
+        <p class="text-muted mb-0">No parcels in progress. <a href="{{ url_for('shipments.new') }}">Book your first parcel</a>.</p>
+      </section>
+      {% endfor %}
+
+      {% if three_demo_bookings %}
+      <!-- Academic Viva Demo Bookings Panel (Dedicated 3-Scenario Viva Showcase) -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2><i class="bi bi-mortarboard-fill me-1 text-primary"></i> Academic Viva Test Bookings (3 Core Scenarios)</h2>
+          <span class="badge bg-primary">3 Live Bookings</span>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-clean mb-0">
+            <thead><tr><th>Scenario</th><th>Tracking</th><th>Status</th><th>Consignment</th><th>Route</th><th>Fare</th><th>Invoice</th><th class="text-end">Inspect</th></tr></thead>
+            <tbody>
+              {% for tb in three_demo_bookings %}
+              <tr>
+                <td><span class="badge bg-dark font-monospace">{{ tb.ref }}</span></td>
+                <td><a href="{{ url_for('tracking.view', tracking_number=tb.tracking_number) }}" class="fw-bold text-decoration-none font-monospace">{{ tb.tracking_number }}</a></td>
+                <td>{{ ui.render_badge(tb.status) }}</td>
+                <td>{{ tb.item }} <small class="text-muted">({{ tb.weight_grams }}g)</small></td>
+                <td><small>{{ tb.origin }} &rarr; {{ tb.destination }}</small></td>
+                <td class="fw-semibold">{{ paisa_to_pkr(tb.total_charge_paisa) }}</td>
+                <td>{% if tb.invoice_number and tb.invoice_id and caps.can_view_invoices %}<a href="{{ url_for('finance.invoice_detail', invoice_id=tb.invoice_id) }}" class="badge {% if tb.invoice_status == 'PAID' %}bg-success{% else %}bg-secondary{% endif %} text-decoration-none">{{ tb.invoice_status }}</a>{% else %}<span class="text-muted small">—</span>{% endif %}</td>
+                <td class="text-end">
+                  <a href="{{ url_for('shipments.show', shipment_id=tb.shipment_id) }}" class="btn btn-outline-primary btn-sm py-0 px-2"><i class="bi bi-eye"></i></a>
+                  <a href="{{ url_for('tracking.view', tracking_number=tb.tracking_number) }}" class="btn btn-outline-secondary btn-sm py-0 px-2"><i class="bi bi-geo-alt"></i></a>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% elif showcase_entries %}
+      <!-- Academic Showcase Demo Panel -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2><i class="bi bi-mortarboard-fill me-1 text-primary"></i> Academic Showcase Test Entries (University Demonstration)</h2>
+          <span class="badge bg-primary">5 Stages Seeded</span>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-clean mb-0">
+            <thead><tr><th>Scenario</th><th>Tracking</th><th>Status</th><th>Consignment</th><th>Route</th><th>Fare</th><th class="text-end">Inspect</th></tr></thead>
+            <tbody>
+              {% for se in showcase_entries %}
+              <tr>
+                <td><span class="badge bg-dark">{{ se.ref }}</span></td>
+                <td><a href="{{ url_for('tracking.view', tracking_number=se.tracking_number) }}" class="fw-bold text-decoration-none font-monospace">{{ se.tracking_number }}</a></td>
+                <td>{{ ui.render_badge(se.status) }}</td>
+                <td>{{ se.item }} <small class="text-muted">({{ se.weight_grams }}g)</small></td>
+                <td><small>{{ se.origin }} &rarr; {{ se.destination }}</small></td>
+                <td class="fw-semibold">{{ paisa_to_pkr(se.total_charge_paisa) }}</td>
+                <td class="text-end">
+                  <a href="{{ url_for('shipments.show', shipment_id=se.shipment_id) }}" class="btn btn-outline-primary btn-sm py-0 px-2"><i class="bi bi-eye"></i></a>
+                  <a href="{{ url_for('tracking.view', tracking_number=se.tracking_number) }}" class="btn btn-outline-secondary btn-sm py-0 px-2"><i class="bi bi-geo-alt"></i></a>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
+    </div>
+
+    <aside class="sc-cust-rail">
+      <!-- Balance due -->
+      <section class="sc-rail-card">
+        <h3>Balance due</h3>
+        <div class="sc-rail-amount">{{ balance_due_str }}</div>
+        {% if unpaid_count %}
+        <div class="sc-rail-sub">{{ unpaid_count }} unpaid invoice{{ 's' if unpaid_count != 1 else '' }}{% if earliest_due %} · due {{ earliest_due.strftime('%d %b') }}{% endif %}</div>
+        {% else %}
+        <div class="sc-rail-sub">No unpaid invoices</div>
+        {% endif %}
+        <a href="{{ url_for('finance.invoices') }}" class="btn btn-primary w-100 mt-3">Pay or view invoice</a>
+      </section>
+
+      <!-- Quick actions -->
+      <section class="sc-rail-card">
+        <h3>Quick actions</h3>
+        <div class="sc-qa-grid">
+          <a class="sc-qa-tile" href="{{ url_for('shipments.index') }}"><i class="bi bi-calendar"></i>Reschedule</a>
+          {% if current_user.customer %}
+          <a class="sc-qa-tile" href="{{ url_for('customers.show', customer_id=current_user.customer.id) }}"><i class="bi bi-geo-alt"></i>Saved addresses</a>
+          {% else %}
+          <a class="sc-qa-tile" href="{{ url_for('customers.index') }}"><i class="bi bi-geo-alt"></i>Saved addresses</a>
+          {% endif %}
+          <a class="sc-qa-tile" href="{{ url_for('finance.invoices') }}"><i class="bi bi-file-earmark-text"></i>My invoices</a>
+          <a class="sc-qa-tile" href="{{ url_for('support.tickets') }}"><i class="bi bi-chat-left-text"></i>Get support</a>
+        </div>
+      </section>
+
+      <!-- Rate your delivery -->
+      <section class="sc-rail-card">
+        <h3>Rate your delivery</h3>
+        {% if to_rate_shipment %}
+        <a href="{{ url_for('shipments.show', shipment_id=to_rate_shipment.id) }}" class="text-decoration-none d-flex align-items-center gap-2 mt-2">
+          <span class="sc-stars" aria-label="Rate this delivery">&#9734;&#9734;&#9734;&#9734;&#9734;</span>
+          <span class="text-muted small">{{ to_rate_shipment.tracking_number }} · {{ to_rate_label }}</span>
+        </a>
+        {% else %}
+        <p class="text-muted small mb-0 mt-2">No delivered parcels waiting for a rating.</p>
+        {% endif %}
+      </section>
+
+      <!-- Track a parcel -->
+      <section class="sc-rail-card">
+        <h3>Track a parcel</h3>
+        <form class="sc-track-form" method="GET" action="{{ url_for('tracking.search') }}">
+          <input type="text" name="tracking_number" placeholder="Tracking number" maxlength="40" aria-label="Tracking number" required>
+          <button type="submit">Track</button>
+        </form>
+      </section>
+    </aside>
+  </div>
+</div>
+{% endblock %}

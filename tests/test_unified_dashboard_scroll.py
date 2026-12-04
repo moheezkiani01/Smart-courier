@@ -26,8 +26,8 @@ def test_app_shell_css_single_unified_scrollbar():
     assert ".app-shell{" in shell_css
     assert ".app-side{" in shell_css
     assert ".kpi-grid{" in shell_css
-    assert "height:calc(100vh - 56px);overflow:hidden" in shell_css
-    assert ".app-side{height:100%;overflow-y:auto}" in shell_css
+    assert "height:100vh;overflow:hidden" in shell_css
+    assert ".app-side{height:100%;overflow:hidden}" in shell_css
     assert ".app-main{height:100%;overflow-y:auto;overscroll-behavior:contain}" in shell_css
 
     with open(os.path.join("app", "static", "css", "modern-ui.css"), "r", encoding="utf-8") as f:
@@ -39,9 +39,9 @@ def test_app_shell_css_single_unified_scrollbar():
 
 
 def test_dashboard_renders_single_document_flow(client, app):
-    """Verify rendered dashboard page renders cleanly in app-shell layout."""
+    """Verify rendered dashboards render cleanly in app-shell layout."""
     client.post("/auth/logout", follow_redirects=True)
-    login_res = client.post("/auth/login", data={"email": "customer@smartcourier.pk", "password": "AdminPass@1234"}, follow_redirects=True)
+    login_res = client.post("/auth/login", data={"email": "admin@smartcourier.pk", "password": "AdminPass@1234"}, follow_redirects=True)
     assert login_res.status_code == 200
 
     resp = client.get("/")
@@ -51,6 +51,18 @@ def test_dashboard_renders_single_document_flow(client, app):
     assert 'id="sidebarMenu"' in html
     assert 'class="app-main"' in html
     assert "position-sticky pt-2" not in html
-    assert html.index("Shipment activity (7 days)") < html.index("Recent shipments")
-    assert html.index("Delivery status breakdown") < html.index("Recent shipments")
+    assert html.index("Bookings this week") < html.index("Recent shipments")
+    assert html.index("Delivery status") < html.index("Recent shipments")
+    client.post("/auth/logout", follow_redirects=True)
+
+    # Customer dashboard: same shell, SS2 content, no admin chart.
+    login_res = client.post("/auth/login", data={"email": "customer@smartcourier.pk", "password": "AdminPass@1234"}, follow_redirects=True)
+    assert login_res.status_code == 200
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.data.decode("utf-8")
+    assert 'id="sidebarMenu"' in html
+    assert 'class="app-main"' in html
+    assert "Parcels in progress" in html
+    assert "Bookings this week" not in html
     client.post("/auth/logout", follow_redirects=True)

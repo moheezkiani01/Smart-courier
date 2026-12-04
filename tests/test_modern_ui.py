@@ -39,17 +39,22 @@ def test_modern_login_page_renders_split_layout(client):
 
 
 def test_customer_dashboard_renders_modern_charts(client):
-    """Verify customer dashboard renders 4-card KPI rows, charts, and customer actions."""
+    """Verify customer dashboard renders the SS2 greeting banner, parcel
+    timeline cards, and right-rail balance / quick-action cards."""
     login_as(client, "customer@smartcourier.pk")
     res = client.get("/")
     assert res.status_code == 200
     html = res.data.decode("utf-8")
     assert "sc-dashboard" in html
     assert "My Parcels" in html
-    assert "sc-week-chart" in html
-    assert "sc-donut" in html
+    assert "Assalam o Alaikum" in html
+    assert "Parcels in progress" in html
+    assert "sc-cust-banner" in html
+    assert "sc-timeline" in html
     assert "Balance due" in html
-    assert "My tickets" in html
+    assert "Quick actions" in html
+    assert "Rate your delivery" in html
+    assert "Track a parcel" in html
     assert "Book a Parcel" in html
     client.post("/auth/logout", follow_redirects=True)
 
@@ -65,7 +70,10 @@ def test_admin_dashboard_renders_operational_charts(client):
     assert "In transit" in html
     assert "Delivered" in html
     assert "Failed" in html
-    assert "sc-week-chart" in html
+    assert "sc-line-chart" in html
+    assert "Bookings this week" in html
+    assert "Branch on-time rate" in html
+    assert "Late parcels" in html
     assert "sc-donut" in html
     assert "Paid revenue" in html
     assert "Network at a glance" in html

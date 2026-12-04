@@ -1,6 +1,24 @@
 {% extends "base.html" %}
 {% import "macros/forms.html" as ui %}
-{% block title %}Dashboard{% endblock %}
+{% block title %}Operations Overview{% endblock %}
+
+{# Friendly status pills (SS1 wording) instead of raw status codes. #}
+{% set STATUS_LABELS = {
+  'BOOKED': 'Booked', 'PICKUP_ASSIGNED': 'Pickup assigned', 'PICKED_UP': 'Picked up',
+  'AT_ORIGIN_HUB': 'At hub', 'AT_DESTINATION_HUB': 'At hub', 'IN_TRANSIT': 'In transit',
+  'OUT_FOR_DELIVERY': 'Out for delivery', 'DELIVERED': 'Delivered',
+  'DELIVERY_FAILED': 'Delivery failed', 'CANCELLED': 'Cancelled',
+  'RETURNED_TO_SENDER': 'Returned to sender'
+} %}
+{% set STATUS_TONES = {
+  'DELIVERED': 'green', 'OUT_FOR_DELIVERY': 'blue', 'IN_TRANSIT': 'blue',
+  'PICKED_UP': 'blue', 'AT_ORIGIN_HUB': 'sky', 'AT_DESTINATION_HUB': 'sky',
+  'DELIVERY_FAILED': 'red', 'CANCELLED': 'red', 'RETURNED_TO_SENDER': 'red',
+  'BOOKED': 'grey', 'PICKUP_ASSIGNED': 'grey'
+} %}
+{% macro status_pill(status) -%}
+<span class="sc-pill sc-pill-{{ STATUS_TONES.get(status, 'grey') }}">{{ STATUS_LABELS.get(status, status) }}</span>
+{%- endmacro %}
 
 {% block extra_css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/modern-ui.css') }}">
@@ -10,8 +28,8 @@
 <div class="sc-dashboard">
   <div class="pg-head">
     <div>
-      <h1>{{ 'My Parcels' if is_cust else 'Operations Overview' }}</h1>
-      <p>Welcome back, {{ current_user.full_name }}{% if branch_name %} · {{ branch_name }}{% endif %}</p>
+      <h1>Operations Overview</h1>
+      <p>{{ today_date }}{% if branch_name %} · {{ branch_name }}{% endif %}</p>
     </div>
     <div class="d-flex gap-2 align-items-center flex-wrap">
       <form class="pg-search" method="GET" action="{{ url_for('tracking.search') }}">
@@ -22,52 +40,125 @@
     </div>
   </div>
 
+  {% set strip_items = today_admin if today_admin is not none else today_items %}
   {% include "main/_today.html" %}
 
-  <!-- Row 1: shipment KPIs (always 4) -->
+  <!-- Row 1: shipment KPIs (always 4), each with a 7-day sparkline -->
   <div class="kpi-grid">
     <div class="kpi"><div class="kpi-top"><span class="kpi-label">Total shipments</span><span class="kpi-ico"><i class="bi bi-box-seam"></i></span></div>
-      <div class="kpi-val">{{ total_shipments }}</div><div class="kpi-hint">{{ at_booking }} awaiting pickup</div></div>
+      <div class="kpi-val">{{ total_shipments }}</div>
+      <div class="kpi-hint {{ 'good' if wow_pct is not none and wow_pct >= 0 else ('bad' if wow_pct is not none else '') }}">{{ wow_hint }}</div>
+      <div class="kpi-spark"><svg viewBox="0 0 120 36" preserveAspectRatio="none" aria-hidden="true"><path d="{{ spark_total }}" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/></svg></div></div>
     <div class="kpi"><div class="kpi-top"><span class="kpi-label">In transit</span><span class="kpi-ico"><i class="bi bi-truck"></i></span></div>
-      <div class="kpi-val">{{ in_transit }}</div><div class="kpi-hint">{{ out_for_delivery }} out for delivery</div></div>
+      <div class="kpi-val">{{ in_transit }}</div>
+      <div class="kpi-hint">{{ active_routes }} routes active</div>
+      <div class="kpi-spark"><svg viewBox="0 0 120 36" preserveAspectRatio="none" aria-hidden="true"><path d="{{ spark_transit }}" fill="none" stroke="#0ea5e9" stroke-width="2" stroke-linecap="round"/></svg></div></div>
     <div class="kpi ok"><div class="kpi-top"><span class="kpi-label">Delivered</span><span class="kpi-ico"><i class="bi bi-check-circle"></i></span></div>
-      <div class="kpi-val">{{ delivered }}</div><div class="kpi-hint">Completed with proof</div></div>
-    <div class="kpi bad"><div class="kpi-top"><span class="kpi-label">Failed</span><span class="kpi-ico"><i class="bi bi-exclamation-circle"></i></span></div>
-      <div class="kpi-val">{{ failed }}</div><div class="kpi-hint">Need follow-up</div></div>
+      <div class="kpi-val">{{ delivered }}</div>
+      <div class="kpi-hint">{{ success_rate ~ '% success rate' if success_rate is not none else 'No delivered or failed parcels yet' }}</div>
+      <div class="kpi-spark"><svg viewBox="0 0 120 36" preserveAspectRatio="none" aria-hidden="true"><path d="{{ spark_delivered }}" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round"/></svg></div></div>
+    <div class="kpi bad"><div class="kpi-top"><span class="kpi-label">Failed deliveries</span><span class="kpi-ico"><i class="bi bi-exclamation-circle"></i></span></div>
+      <div class="kpi-val">{{ failed }}</div>
+      <div class="kpi-hint">{{ failed_to_reschedule }} need reschedule</div>
+      <div class="kpi-spark"><svg viewBox="0 0 120 36" preserveAspectRatio="none" aria-hidden="true"><path d="{{ spark_failed }}" fill="none" stroke="#dc2626" stroke-width="2" stroke-linecap="round"/></svg></div></div>
   </div>
 
-  <!-- Activity & status breakdown right below primary KPIs -->
+  <!-- Bookings line chart + delivery status donut -->
   <div class="row g-3 mb-3">
     <div class="col-xl-7"><section class="panel h-100 mb-0">
-      <div class="panel-head"><h2>Shipment activity (7 days)</h2><span class="sc-period">7 Days</span></div>
-      <div class="sc-week-chart">
-        {% for day in weekly_activity %}
-        <div class="sc-week-day" title="{{ day.date }} — {{ day.value }} shipment(s)">
-          <span class="sc-bar-count">{{ day.value }}</span>
-          <div class="sc-bar-track"><div class="sc-bar" style="height: {{ day.height }}%"></div></div>
-          <small>{{ day.label }}</small>
+      <div class="panel-head">
+        <div><h2 id="bk-title">{{ booking_charts["7"].title }}</h2><div class="panel-sub" id="bk-sub">{{ booking_charts["7"].subtitle }}</div></div>
+        <div class="sc-chart-toggle" role="group" aria-label="Chart range">
+          <button type="button" class="active" data-chart-days="7">7 days</button>
+          <button type="button" data-chart-days="30">30 days</button>
+          <button type="button" data-chart-days="90">90 days</button>
         </div>
-        {% endfor %}
       </div>
+      {% set chart = booking_charts["7"] %}
+      <svg class="sc-line-chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Parcels booked per day">
+        <defs><linearGradient id="bkFill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#2563eb" stop-opacity="0.25"/>
+          <stop offset="100%" stop-color="#2563eb" stop-opacity="0.02"/>
+        </linearGradient></defs>
+        <g id="bk-ylabels">
+          {% for yl in chart.ylabels %}
+          <line class="sc-grid" x1="36" y1="{{ yl.y }}" x2="628" y2="{{ yl.y }}"/>
+          <text class="sc-axis" x="28" y="{{ yl.y + 4 }}" text-anchor="end">{{ yl.value }}</text>
+          {% endfor %}
+        </g>
+        <path id="bk-area" d="{{ chart.area }}" fill="url(#bkFill)"/>
+        <path id="bk-line" d="{{ chart.path }}" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-linecap="round"/>
+        <g id="bk-dots">
+          {% for d in chart.dots %}<circle class="sc-dot" cx="{{ d.x }}" cy="{{ d.y }}" r="4"><title>{{ d.label }}: {{ d.value }}</title></circle>{% endfor %}
+        </g>
+        <g id="bk-xlabels">
+          {% for i in range(chart.dots|length) %}<text class="sc-axis" x="{{ chart.dots[i].x }}" y="230" text-anchor="middle">{{ chart.xlabels[i] }}</text>{% endfor %}
+        </g>
+      </svg>
+      <script type="application/json" id="booking-data">{{ booking_charts|tojson }}</script>
     </section></div>
 
     <div class="col-xl-5"><section class="panel h-100 mb-0">
-      <div class="panel-head"><h2>Delivery status breakdown</h2></div>
+      <div class="panel-head"><div><h2>Delivery status</h2><div class="panel-sub">Current breakdown</div></div></div>
       {% set green_pct = (100 * delivered / total_shipments) if total_shipments else 0 %}
       {% set blue_pct = (100 * in_transit / total_shipments) if total_shipments else 0 %}
       {% set red_pct = (100 * failed / total_shipments) if total_shipments else 0 %}
-      {% set other = total_shipments - delivered - in_transit - failed %}
       <div class="sc-status-layout">
-        <div class="sc-donut" style="--green-end: {{ green_pct }}%; --blue-end: {{ green_pct + blue_pct }}%; --red-end: {{ green_pct + blue_pct + red_pct }}%;" role="img" aria-label="{{ delivered }} delivered, {{ in_transit }} in transit, {{ failed }} failed, {{ other }} other">
+        <div class="sc-donut" style="--green-end: {{ green_pct }}%; --blue-end: {{ green_pct + blue_pct }}%; --red-end: {{ green_pct + blue_pct + red_pct }}%;" role="img" aria-label="{{ delivered }} delivered, {{ in_transit }} in transit, {{ failed }} failed, {{ booked_count }} booked">
           <div><strong>{{ total_shipments }}</strong><small>Total</small></div>
         </div>
         <div class="sc-legend">
           <div><span><b class="sc-dot sc-dot-green"></b>Delivered</span><strong>{{ delivered }}</strong></div>
-          <div><span><b class="sc-dot sc-dot-blue"></b>In Transit</span><strong>{{ in_transit }}</strong></div>
+          <div><span><b class="sc-dot sc-dot-blue"></b>In transit</span><strong>{{ in_transit }}</strong></div>
           <div><span><b class="sc-dot sc-dot-red"></b>Failed</span><strong>{{ failed }}</strong></div>
-          <div><span><b class="sc-dot sc-dot-gray"></b>Booking / Pickup</span><strong>{{ other }}</strong></div>
+          <div><span><b class="sc-dot sc-dot-gray"></b>Booked</span><strong>{{ booked_count }}</strong></div>
         </div>
       </div>
+    </section></div>
+  </div>
+
+  <!-- Recent shipments + branch on-time rate -->
+  <div class="row g-3 mb-3">
+    <div class="col-xl-7"><section class="panel h-100 mb-0">
+      <div class="panel-head"><div><h2>Recent shipments</h2><div class="panel-sub">Latest across all branches</div></div><a href="{{ url_for('shipments.index') }}" class="small text-decoration-none fw-semibold">View all &rarr;</a></div>
+      <div class="table-responsive">
+        <table class="table table-clean mb-0">
+          <thead><tr><th>Tracking</th><th>Customer</th><th>Route</th><th>Status</th><th class="text-end">Charge</th></tr></thead>
+          <tbody>
+          {% for s in recent_shipments %}
+            <tr>
+              <td><a href="{{ url_for('shipments.show', shipment_id=s.id) }}" class="fw-semibold text-decoration-none">{{ s.tracking_number }}</a></td>
+              <td>{{ s.customer.full_name }}</td>
+              <td>{{ s.origin_branch.city }} &rarr; {{ s.destination_branch.city if s.destination_branch else '—' }}</td>
+              <td>{{ status_pill(s.shipment_status) }}</td>
+              <td class="text-end fw-semibold">{{ paisa_to_pkr(s.total_charge_paisa) }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5" class="text-center text-muted py-4">No shipments yet.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section></div>
+
+    <div class="col-xl-5"><section class="panel h-100 mb-0">
+      <div class="panel-head"><div><h2>Branch on-time rate</h2><div class="panel-sub">Last 30 days</div></div></div>
+      {% if branch_on_time %}
+        {% for b in branch_on_time %}
+        <div class="sc-branch-row">
+          <div class="sc-branch-top"><span>{{ b.name }}</span><b>{{ b.rate }}%</b></div>
+          <div class="sc-branch-track"><div class="sc-branch-fill" style="width: {{ b.rate }}%; background: {{ ['#2563eb', '#0ea5e9', '#f59e0b'][loop.index0 % 3] }};"></div></div>
+        </div>
+        {% endfor %}
+      {% else %}
+        <p class="text-muted mb-0">No delivered parcels with a promised date in the last 30 days.</p>
+      {% endif %}
+      {% if show_money %}
+      <div class="sc-money-row">
+        <div class="sc-money-box"><span>Revenue today</span><b>{{ paisa_to_pkr(revenue_today_paisa) }}</b></div>
+        <div class="sc-money-box"><span>COD collected</span><b>{{ paisa_to_pkr(cod_today_paisa) }}</b></div>
+      </div>
+      {% endif %}
     </section></div>
   </div>
 
@@ -98,90 +189,35 @@
     </div>
   </section>
   {% endif %}
-
-  {% if three_demo_bookings %}
-  <!-- Academic Viva Demo Bookings Panel (Dedicated 3-Scenario Viva Showcase) -->
-  <section class="panel">
-    <div class="panel-head">
-      <h2><i class="bi bi-mortarboard-fill me-1 text-primary"></i> Academic Viva Test Bookings (3 Core Scenarios)</h2>
-      <span class="badge bg-primary">3 Live Bookings</span>
-    </div>
-    <div class="table-responsive">
-      <table class="table table-clean mb-0">
-        <thead><tr><th>Scenario</th><th>Tracking</th><th>Status</th><th>Consignment</th><th>Route</th><th>Fare</th><th>Invoice</th><th class="text-end">Inspect</th></tr></thead>
-        <tbody>
-          {% for tb in three_demo_bookings %}
-          <tr>
-            <td><span class="badge bg-dark font-monospace">{{ tb.ref }}</span></td>
-            <td><a href="{{ url_for('tracking.view', tracking_number=tb.tracking_number) }}" class="fw-bold text-decoration-none font-monospace">{{ tb.tracking_number }}</a></td>
-            <td>{{ ui.render_badge(tb.status) }}</td>
-            <td>{{ tb.item }} <small class="text-muted">({{ tb.weight_grams }}g)</small></td>
-            <td><small>{{ tb.origin }} &rarr; {{ tb.destination }}</small></td>
-            <td class="fw-semibold">{{ paisa_to_pkr(tb.total_charge_paisa) }}</td>
-            <td>{% if tb.invoice_number and tb.invoice_id and caps.can_view_invoices %}<a href="{{ url_for('finance.invoice_detail', invoice_id=tb.invoice_id) }}" class="badge {% if tb.invoice_status == 'PAID' %}bg-success{% else %}bg-secondary{% endif %} text-decoration-none">{{ tb.invoice_status }}</a>{% else %}<span class="text-muted small">—</span>{% endif %}</td>
-            <td class="text-end">
-              <a href="{{ url_for('shipments.show', shipment_id=tb.shipment_id) }}" class="btn btn-outline-primary btn-sm py-0 px-2"><i class="bi bi-eye"></i></a>
-              <a href="{{ url_for('tracking.view', tracking_number=tb.tracking_number) }}" class="btn btn-outline-secondary btn-sm py-0 px-2"><i class="bi bi-geo-alt"></i></a>
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </section>
-  {% elif showcase_entries %}
-  <!-- Academic Showcase Demo Panel -->
-  <section class="panel">
-    <div class="panel-head">
-      <h2><i class="bi bi-mortarboard-fill me-1 text-primary"></i> Academic Showcase Test Entries (University Demonstration)</h2>
-      <span class="badge bg-primary">5 Stages Seeded</span>
-    </div>
-    <div class="table-responsive">
-      <table class="table table-clean mb-0">
-        <thead><tr><th>Scenario</th><th>Tracking</th><th>Status</th><th>Consignment</th><th>Route</th><th>Fare</th><th class="text-end">Inspect</th></tr></thead>
-        <tbody>
-          {% for se in showcase_entries %}
-          <tr>
-            <td><span class="badge bg-dark">{{ se.ref }}</span></td>
-            <td><a href="{{ url_for('tracking.view', tracking_number=se.tracking_number) }}" class="fw-bold text-decoration-none font-monospace">{{ se.tracking_number }}</a></td>
-            <td>{{ ui.render_badge(se.status) }}</td>
-            <td>{{ se.item }} <small class="text-muted">({{ se.weight_grams }}g)</small></td>
-            <td><small>{{ se.origin }} &rarr; {{ se.destination }}</small></td>
-            <td class="fw-semibold">{{ paisa_to_pkr(se.total_charge_paisa) }}</td>
-            <td class="text-end">
-              <a href="{{ url_for('shipments.show', shipment_id=se.shipment_id) }}" class="btn btn-outline-primary btn-sm py-0 px-2"><i class="bi bi-eye"></i></a>
-              <a href="{{ url_for('tracking.view', tracking_number=se.tracking_number) }}" class="btn btn-outline-secondary btn-sm py-0 px-2"><i class="bi bi-geo-alt"></i></a>
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </section>
-  {% endif %}
-
-  <!-- Recent shipments -->
-  <section class="panel">
-    <div class="panel-head"><h2>Recent shipments</h2><a href="{{ url_for('shipments.index') }}" class="small text-decoration-none fw-semibold">View all &rarr;</a></div>
-    <div class="table-responsive">
-      <table class="table table-clean mb-0">
-        <thead><tr><th>Tracking</th><th>Customer</th><th>Route</th><th>Service</th><th>Status</th><th class="text-end">Charge</th></tr></thead>
-        <tbody>
-        {% for s in recent_shipments %}
-          <tr>
-            <td><a href="{{ url_for('shipments.show', shipment_id=s.id) }}" class="fw-semibold text-decoration-none">{{ s.tracking_number }}</a></td>
-            <td>{{ s.customer.full_name }}</td>
-            <td>{{ s.origin_branch.city }} &rarr; {{ s.destination_branch.city if s.destination_branch else '—' }}</td>
-            <td>{{ s.service_type.name }}</td>
-            <td>{{ ui.render_badge(s.shipment_status) }}</td>
-            <td class="text-end fw-semibold">{{ paisa_to_pkr(s.total_charge_paisa) }}</td>
-          </tr>
-        {% else %}
-          <tr><td colspan="6" class="text-center text-muted py-4">No shipments yet.</td></tr>
-        {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </section>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  var dataEl = document.getElementById('booking-data');
+  if (!dataEl) return;
+  var data = JSON.parse(dataEl.textContent);
+  var btns = document.querySelectorAll('[data-chart-days]');
+  function show(days) {
+    var s = data[days];
+    if (!s) return;
+    document.getElementById('bk-line').setAttribute('d', s.path);
+    document.getElementById('bk-area').setAttribute('d', s.area);
+    document.getElementById('bk-dots').innerHTML = s.dots.map(function (d) {
+      return '<circle class="sc-dot" cx="' + d.x + '" cy="' + d.y + '" r="4"><title>' + d.label + ': ' + d.value + '</title></circle>';
+    }).join('');
+    document.getElementById('bk-xlabels').innerHTML = s.dots.map(function (d, i) {
+      return '<text class="sc-axis" x="' + d.x + '" y="230" text-anchor="middle">' + (s.xlabels[i] || '') + '</text>';
+    }).join('');
+    document.getElementById('bk-ylabels').innerHTML = s.ylabels.map(function (y) {
+      return '<line class="sc-grid" x1="36" y1="' + y.y + '" x2="628" y2="' + y.y + '"/><text class="sc-axis" x="28" y="' + (y.y + 4) + '" text-anchor="end">' + y.value + '</text>';
+    }).join('');
+    document.getElementById('bk-title').textContent = s.title;
+    document.getElementById('bk-sub').textContent = s.subtitle;
+    btns.forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-chart-days') === days); });
+  }
+  btns.forEach(function (b) { b.addEventListener('click', function () { show(b.getAttribute('data-chart-days')); }); });
+})();
+</script>
 {% endblock %}

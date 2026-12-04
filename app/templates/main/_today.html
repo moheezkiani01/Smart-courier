@@ -1,12 +1,23 @@
-<section class="today">
-  <div class="today-head"><strong>Today</strong><span>{{ today_date }}</span></div>
-  <div class="today-grid">
-    {% for i in today_items %}
-    <a class="today-item {{ i.tone }}" href="{{ i.url }}">
-      <b>{{ i.count }}</b><span>{{ i.label }}</span>
+{# SS1 "Today" strip: label on the left, action chips with count + label + chevron.
+   Uses `strip_items` when the caller sets it, otherwise `today_items`.
+   Super Admin gets exactly the four SS1 items (today_admin); other staff
+   roles keep their existing role-scoped items. #}
+<section class="today-strip">
+  <span class="today-strip-label">Today</span>
+  <div class="today-strip-items">
+    {% set strip_items = strip_items if strip_items is defined else today_items %}
+    {% for i in strip_items %}
+    {% if i.url %}
+    <a class="today-chip {{ i.tone }}" href="{{ i.url }}">
+      <b>{{ i.count }}</b><span>{{ i.label }}</span><i class="bi bi-chevron-right"></i>
     </a>
     {% else %}
-    <div class="today-empty">Nothing needs your attention right now.</div>
+    <span class="today-chip {{ i.tone }}">
+      <b>{{ i.count }}</b><span>{{ i.label }}</span>
+    </span>
+    {% endif %}
+    {% else %}
+    <div class="today-strip-empty">Nothing needs your attention right now.</div>
     {% endfor %}
   </div>
 </section>

@@ -56,8 +56,9 @@
     {% block extra_css %}{% endblock %}
 </head>
 <body{% if current_user.is_authenticated %} class="app-auth-body"{% endif %}>
-    <!-- Top Navigation Bar -->
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark sticky-top shadow-sm app-topbar" style="background-color: var(--sc-primary) !important;">
+    {% if not current_user.is_authenticated %}
+    <!-- Public top bar (only for signed-out visitors; signed-in users get the sidebar shell) -->
+    <nav class="navbar navbar-expand-lg navbar-dark sticky-top shadow-sm app-topbar" style="background-color: var(--sc-primary) !important;">
         <div class="container-fluid px-4">
             <a class="navbar-brand d-flex align-items-center gap-2" href="{{ url_for('main.index') }}">
                 <i class="bi bi-box-seam-fill text-warning"></i>
@@ -68,64 +69,77 @@
             </button>
             <div class="collapse navbar-collapse" id="topNav">
                 <ul class="navbar-nav align-items-center ms-auto">
-                    {% if current_user.is_authenticated %}
-                        <li class="nav-item dropdown">
-                            <a class="nav-link dropdown-toggle text-light" href="#" id="userMenu" data-bs-toggle="dropdown">
-                                <i class="bi bi-person-circle me-1"></i> {{ current_user.full_name }}
-                                <span class="badge bg-secondary ms-1">
-                                    {% if current_user.roles %}{{ current_user.roles[0].name }}{% else %}User{% endif %}
-                                </span>
-                            </a>
-                            <ul class="dropdown-menu dropdown-menu-end shadow">
-                                <li><a class="dropdown-item" href="{{ url_for('auth.profile') }}"><i class="bi bi-person me-2"></i>Profile</a></li>
-                                <li><a class="dropdown-item" href="{{ url_for('support.tickets') }}"><i class="bi bi-headset me-2"></i>Support Tickets</a></li>
-                                <li><hr class="dropdown-divider"></li>
-                                <li>
-                                    <form action="{{ url_for('auth.logout') }}" method="POST" class="d-inline">
-                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                        <button type="submit" class="dropdown-item text-danger"><i class="bi bi-box-arrow-right me-2"></i>Logout</button>
-                                    </form>
-                                </li>
-                            </ul>
-                        </li>
-                    {% else %}
-                        <li class="nav-item">
-                            <a class="nav-link text-light" href="{{ url_for('catalog.calculator') }}"><i class="bi bi-calculator me-1"></i>Rate Estimator</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-light" href="{{ url_for('auth.register') }}"><i class="bi bi-person-plus me-1"></i>Register</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-light" href="{{ url_for('auth.login') }}"><i class="bi bi-box-arrow-in-right me-1"></i>Login</a>
-                        </li>
-                    {% endif %}
+                    <li class="nav-item">
+                        <a class="nav-link text-light" href="{{ url_for('catalog.calculator') }}"><i class="bi bi-calculator me-1"></i>Rate Estimator</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link text-light" href="{{ url_for('auth.register') }}"><i class="bi bi-person-plus me-1"></i>Register</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link text-light" href="{{ url_for('auth.login') }}"><i class="bi bi-box-arrow-in-right me-1"></i>Login</a>
+                    </li>
                 </ul>
             </div>
         </div>
     </nav>
+    {% else %}
+    <!-- Mobile top bar (sidebar becomes a drawer below lg) -->
+    <div class="app-mobilebar">
+        <a class="app-mobilebar-brand" href="{{ url_for('main.index') }}">
+            <span class="side-logo-mark"><i class="bi bi-box-seam-fill"></i></span>
+            <span>Smart<b>Courier</b></span>
+        </a>
+        <button class="app-mobilebar-btn" type="button" aria-label="Open menu" onclick="document.querySelector('.app-side').classList.toggle('open');document.querySelector('.app-scrim').classList.toggle('show');"><i class="bi bi-list"></i></button>
+    </div>
+    <div class="app-scrim" onclick="document.querySelector('.app-side').classList.remove('open');this.classList.remove('show');"></div>
+    {% endif %}
 
     <!-- App Body Layout -->
     {% if current_user.is_authenticated %}
     <div class="app-shell">
         <aside class="app-side">
+            <div class="side-logo">
+                <a href="{{ url_for('main.index') }}">
+                    <span class="side-logo-mark"><i class="bi bi-box-seam-fill"></i></span>
+                    <span class="side-logo-text">Smart<b>Courier</b></span>
+                </a>
+            </div>
             <nav class="app-side-inner" id="sidebarMenu">
                 <ul class="nav flex-column">
+                    <div class="section-header">Overview</div>
                     <li class="nav-item">
                         <a class="nav-link" href="{{ url_for('main.index') }}">
-                            <i class="bi bi-speedometer2"></i> Dashboard
+                            <i class="bi bi-house"></i> Dashboard
                         </a>
                     </li>
 
                     {% if caps.show_customer_section %}
                     <div class="section-header">Customer Portal</div>
                     <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('shipments.index') }}">
+                            <i class="bi bi-box-seam"></i> My Parcels
+                        </a>
+                    </li>
+                    <li class="nav-item">
                         <a class="nav-link" href="{{ url_for('shipments.new') }}">
                             <i class="bi bi-plus-circle text-warning"></i> Book a Parcel
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link" href="{{ url_for('shipments.index') }}">
-                            <i class="bi bi-box-seam"></i> My Parcels
+                        <a class="nav-link" href="{{ url_for('finance.invoices') }}">
+                            <i class="bi bi-receipt"></i> My Invoices
+                        </a>
+                    </li>
+                    {% if current_user.customer %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('customers.show', customer_id=current_user.customer.id) }}">
+                            <i class="bi bi-geo-alt"></i> Saved Addresses
+                        </a>
+                    </li>
+                    {% endif %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('support.tickets') }}">
+                            <i class="bi bi-headset"></i> Support Tickets
                         </a>
                     </li>
                     <li class="nav-item">
@@ -139,31 +153,15 @@
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link" href="{{ url_for('finance.invoices') }}">
-                            <i class="bi bi-receipt"></i> My Invoices
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link" href="{{ url_for('support.tickets') }}">
-                            <i class="bi bi-headset"></i> Support Tickets
-                        </a>
-                    </li>
-                    {% if current_user.customer %}
-                    <li class="nav-item">
-                        <a class="nav-link" href="{{ url_for('customers.show', customer_id=current_user.customer.id) }}">
-                            <i class="bi bi-geo-alt"></i> Saved Addresses
-                        </a>
-                    </li>
-                    {% endif %}
-                    <li class="nav-item">
                         <a class="nav-link" href="{{ url_for('auth.profile') }}">
                             <i class="bi bi-person"></i> My Profile
                         </a>
                     </li>
                     {% endif %}
 
+                    {% if caps.show_desk_section or caps.show_ops_section %}
+                    <div class="section-header">Operations</div>
                     {% if caps.show_desk_section %}
-                    <div class="section-header">Shipments &amp; Desk</div>
                     {% if caps.can_view_shipments %}
                     <li class="nav-item">
                         <a class="nav-link" href="{{ url_for('shipments.index') }}">
@@ -188,7 +186,6 @@
                     {% endif %}
 
                     {% if caps.show_ops_section %}
-                    <div class="section-header">Operations</div>
                     {% if caps.can_transfer_hubs %}
                     <li class="nav-item">
                         <a class="nav-link" href="{{ url_for('hubs.quick_scan') }}">
@@ -219,6 +216,7 @@
                             <i class="bi bi-wallet2"></i> Cash in Hand
                         </a>
                     </li>
+                    {% endif %}
                     {% endif %}
                     {% endif %}
 
@@ -264,7 +262,7 @@
                     {% endif %}
 
                     {% if caps.show_admin_section %}
-                    <div class="section-header">Support &amp; Admin</div>
+                    <div class="section-header">Admin</div>
                     <li class="nav-item">
                         <a class="nav-link" href="{{ url_for('support.tickets') }}">
                             <i class="bi bi-ticket-detailed"></i> Support Tickets
@@ -342,6 +340,21 @@
                     {% endif %}
                 </ul>
             </nav>
+            <div class="side-user">
+                {% set _name_parts = (current_user.full_name or 'User').split() %}
+                {% set _initials = (_name_parts[0][0] ~ (_name_parts[1][0] if _name_parts|length > 1 else ''))|upper %}
+                <a class="side-user-card" href="{{ url_for('auth.profile') }}">
+                    <span class="side-avatar">{{ _initials }}</span>
+                    <span class="side-user-meta">
+                        <strong>{{ current_user.full_name }}</strong>
+                        <small>{% if current_user.roles %}{{ current_user.roles[0].name.replace('_', ' ').title() }}{% else %}User{% endif %}{% if branch_name is defined and branch_name %} · {{ branch_name }}{% endif %}</small>
+                    </span>
+                </a>
+                <form action="{{ url_for('auth.logout') }}" method="POST" class="side-logout">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" aria-label="Logout" title="Logout"><i class="bi bi-box-arrow-right"></i></button>
+                </form>
+            </div>
         </aside>
         <main class="app-main">
     {% else %}

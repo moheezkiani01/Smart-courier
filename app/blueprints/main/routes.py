@@ -3,18 +3,18 @@
 Every metric, chart, and operational summary is strictly scoped using
 app.security.scope so branch staff only see their own branch(es).
 """
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from flask import render_template, redirect, url_for
 from flask_login import current_user
 from sqlalchemy import or_
 from app.extensions import db
 from app.blueprints.main import main_bp
 from app.models.catalog import Customer
-from app.models.dispatch import HubTransfer, Route, RouteStop, ShipmentScan, Vehicle
-from app.models.finance import CodCollection, CodRemittance, Invoice, Refund
+from app.models.dispatch import DeliveryAttempt, HubTransfer, Route, RouteStop, ShipmentScan, Vehicle
+from app.models.finance import CodCollection, CodHandover, CodRemittance, Invoice, Payment, Refund
 from app.models.organization import Branch, BranchZone, Employee, Hub
-from app.models.shipments import PickupRequest, Shipment
-from app.models.support import SupportTicket
+from app.models.shipments import PickupRequest, Shipment, ShipmentStatusHistory
+from app.models.support import CustomerFeedback, SupportTicket
 from app.security.scope import is_super, my_branch_ids, my_branch_name, scope_by_branch, scope_customers
 from app.utils.helpers import paisa_to_pkr
 
@@ -50,8 +50,16 @@ def _scoped_shipments_query(user, is_cust, is_driver):
 
 def _build_weekly_activity(shipments_q):
     """Compute real 7-day booking bar chart buckets from Shipment.booked_at."""
+    return _build_daily_activity(shipments_q, 7)
+
+
+def _build_daily_activity(shipments_q, days):
+    """Daily booking counts for the last ``days`` days, oldest first.
+
+    Each entry: {"label": weekday, "date": "04 Dec", "value": count}.
+    """
     today = datetime.utcnow().date()
-    dates = [today - timedelta(days=i) for i in range(6, -1, -1)]
+    dates = [today - timedelta(days=i) for i in range(days - 1, -1, -1)]
     daily_counts = {day: 0 for day in dates}
     first_day = datetime.combine(dates[0], datetime.min.time())
     for (booked_at,) in shipments_q.filter(
@@ -59,7 +67,7 @@ def _build_weekly_activity(shipments_q):
     ).with_entities(Shipment.booked_at).all():
         if booked_at and booked_at.date() in daily_counts:
             daily_counts[booked_at.date()] += 1
-    highest = max(1, max(daily_counts.values()))
+    highest = max(1, max(daily_counts.values())) if daily_counts else 1
     return [
         {
             "label": day.strftime("%a"),
@@ -69,6 +77,274 @@ def _build_weekly_activity(shipments_q):
         }
         for day in dates
     ]
+
+
+def _build_weekly_buckets(shipments_q, days=90):
+    """Weekly booking totals for the last ``days`` days (13 week buckets)."""
+    today = datetime.utcnow().date()
+    start = today - timedelta(days=days - 1)
+    first_day = datetime.combine(start, datetime.min.time())
+    booked = [
+        b.date()
+        for (b,) in shipments_q.filter(Shipment.booked_at >= first_day)
+        .with_entities(Shipment.booked_at)
+        .all()
+        if b
+    ]
+    buckets = []
+    week_start = start
+    while week_start <= today:
+        week_end = min(week_start + timedelta(days=6), today)
+        count = sum(1 for d in booked if week_start <= d <= week_end)
+        buckets.append(
+            {
+                "label": week_start.strftime("%d %b"),
+                "date": f"Week of {week_start.strftime('%d %b')}",
+                "value": count,
+            }
+        )
+        week_start = week_end + timedelta(days=1)
+    return buckets
+
+
+def _nice_max(value):
+    """Round a chart maximum up to a tidy 1/2/5/10 step (min 4)."""
+    if value <= 0:
+        return 4
+    import math
+
+    exp = 10 ** math.floor(math.log10(value))
+    frac = value / exp
+    step = 1 if frac <= 1 else 2 if frac <= 2 else 5 if frac <= 5 else 10
+    return max(4, step * exp)
+
+
+def _smooth_path(points):
+    """Catmull-Rom spline through (x, y) points, returned as an SVG path."""
+    if not points:
+        return ""
+    if len(points) == 1:
+        x, y = points[0]
+        return f"M {x:.1f},{y:.1f}"
+    d = f"M {points[0][0]:.1f},{points[0][1]:.1f}"
+    for i in range(len(points) - 1):
+        p0 = points[i - 1] if i > 0 else points[i]
+        p1, p2 = points[i], points[i + 1]
+        p3 = points[i + 2] if i + 2 < len(points) else p2
+        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
+        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        d += f" C {c1[0]:.1f},{c1[1]:.1f} {c2[0]:.1f},{c2[1]:.1f} {p2[0]:.1f},{p2[1]:.1f}"
+    return d
+
+
+def _svg_line_series(points, width=640, height=240):
+    """Turn [{label, date, value}] into SVG line/area paths plus dots and axis labels.
+
+    All series share the same viewBox so the toggle script can swap the
+    ``d`` attributes and labels without recomputing geometry.
+    """
+    pad_l, pad_r, pad_t, pad_b = 36, 12, 14, 28
+    values = [p["value"] for p in points]
+    ymax = _nice_max(max(values) if values else 0)
+    plot_w = width - pad_l - pad_r
+    plot_h = height - pad_t - pad_b
+    n = max(1, len(points) - 1)
+    xy = [
+        (
+            pad_l + plot_w * i / n,
+            pad_t + plot_h * (1 - p["value"] / ymax),
+        )
+        for i, p in enumerate(points)
+    ]
+    path = _smooth_path(xy)
+    area = (
+        f"{path} L {xy[-1][0]:.1f},{pad_t + plot_h:.1f} L {xy[0][0]:.1f},{pad_t + plot_h:.1f} Z"
+        if xy
+        else ""
+    )
+    ylabels = [
+        {"y": pad_t + plot_h * (1 - f), "value": int(round(ymax * f))}
+        for f in (0, 0.25, 0.5, 0.75, 1.0)
+    ]
+    labels = [p["label"] for p in points]
+    if len(labels) > 14:
+        labels = [lab if (i % 5 == 0 or i == len(labels) - 1) else "" for i, lab in enumerate(labels)]
+    return {
+        "path": path,
+        "area": area,
+        "dots": [
+            {"x": round(x, 1), "y": round(y, 1), "value": p["value"], "label": p["label"]}
+            for (x, y), p in zip(xy, points)
+        ],
+        "xlabels": labels,
+        "ylabels": ylabels,
+        "ymax": ymax,
+        "width": width,
+        "height": height,
+        "baseline_y": pad_t + plot_h,
+    }
+
+
+def _sparkline_path(values, width=120, height=36):
+    """Small smooth SVG sparkline path for a list of daily counts."""
+    if not values:
+        return ""
+    vmax = max(values) or 1
+    n = max(1, len(values) - 1)
+    pts = [
+        (4 + (width - 8) * i / n, height - 4 - (height - 8) * v / vmax)
+        for i, v in enumerate(values)
+    ]
+    return _smooth_path(pts)
+
+
+def _daily_status_history_counts(shipments_q, new_status, days=7):
+    """Daily counts of a status change from ShipmentStatusHistory.
+
+    Returns None when no history rows exist in the window, so the caller
+    can fall back to counting shipments by booked_at instead.
+    """
+    today = datetime.utcnow().date()
+    dates = [today - timedelta(days=i) for i in range(days - 1, -1, -1)]
+    counts = {day: 0 for day in dates}
+    start = datetime.combine(dates[0], datetime.min.time())
+    ids = [s[0] for s in shipments_q.with_entities(Shipment.id).all()]
+    if not ids:
+        return [0] * days
+    rows = (
+        ShipmentStatusHistory.query.filter(
+            ShipmentStatusHistory.shipment_id.in_(ids),
+            ShipmentStatusHistory.new_status == new_status,
+            ShipmentStatusHistory.changed_at >= start,
+            ShipmentStatusHistory.is_deleted == False,
+        )
+        .with_entities(ShipmentStatusHistory.changed_at)
+        .all()
+    )
+    if not rows:
+        return None
+    for (changed_at,) in rows:
+        if changed_at and changed_at.date() in counts:
+            counts[changed_at.date()] += 1
+    return [counts[day] for day in dates]
+
+
+def _parcel_stage(shipment):
+    """0-4 stage index for the customer timeline, from shipment_status.
+
+    DELIVERY_FAILED keeps the last stage actually reached (from status
+    history); a failed attempt implies it was out for delivery, so the
+    fallback stage is 3 when no history exists.
+    """
+    stages = {
+        "BOOKED": 0,
+        "PICKUP_ASSIGNED": 0,
+        "PICKED_UP": 1,
+        "AT_ORIGIN_HUB": 2,
+        "AT_DESTINATION_HUB": 2,
+        "IN_TRANSIT": 2,
+        "OUT_FOR_DELIVERY": 3,
+        "DELIVERED": 4,
+    }
+    if shipment.shipment_status in stages:
+        return stages[shipment.shipment_status]
+    reached = [
+        stages[h.new_status]
+        for h in shipment.status_history
+        if h.new_status in stages and not h.is_deleted
+    ]
+    if reached:
+        return max(reached)
+    return 3 if shipment.shipment_status == "DELIVERY_FAILED" else 0
+
+
+_SLOT_WORDS = {"MORNING": "morning", "AFTERNOON": "afternoon", "EVENING": "evening"}
+
+
+def _expected_text(shipment, today):
+    """Honest expected-delivery line from promised_delivery_date only."""
+    promised = shipment.promised_delivery_date
+    stage = _parcel_stage(shipment)
+    if promised is None:
+        return "Awaiting pickup" if stage == 0 else "No promised date"
+    slot = _SLOT_WORDS.get(shipment.preferred_slot or "")
+    when = promised.strftime("%a, %d %b")
+    if promised == today:
+        return f"Expected today{', ' + slot if slot else ''}"
+    if promised == today + timedelta(days=1):
+        return "Pickup tomorrow morning" if stage == 0 else "Expected tomorrow"
+    if promised > today:
+        return f"Expected {when}"
+    return f"Expected {when} · running late"
+
+
+def _branch_on_time_rates(shipments_q, days=30):
+    """Per destination-branch on-time rate over the last ``days`` days.
+
+    A delivered shipment counts as on time when its delivery date
+    (latest DELIVERED status-history entry, else updated_at) is on or
+    before its promised date. Only branches with at least one delivered
+    shipment with a promised date qualify; top 3 by rate.
+    """
+    today = datetime.utcnow().date()
+    window_start = today - timedelta(days=days)
+    rows = (
+        shipments_q.filter(
+            Shipment.shipment_status == "DELIVERED",
+            Shipment.promised_delivery_date.isnot(None),
+        )
+        .with_entities(
+            Shipment.id,
+            Shipment.destination_branch_id,
+            Shipment.origin_branch_id,
+            Shipment.promised_delivery_date,
+            Shipment.updated_at,
+        )
+        .all()
+    )
+    if not rows:
+        return []
+    ids = [r[0] for r in rows]
+    delivered_on = {}
+    for sid, changed_at in (
+        ShipmentStatusHistory.query.filter(
+            ShipmentStatusHistory.shipment_id.in_(ids),
+            ShipmentStatusHistory.new_status == "DELIVERED",
+            ShipmentStatusHistory.is_deleted == False,
+        )
+        .with_entities(ShipmentStatusHistory.shipment_id, ShipmentStatusHistory.changed_at)
+        .all()
+    ):
+        if changed_at and (sid not in delivered_on or changed_at > delivered_on[sid]):
+            delivered_on[sid] = changed_at
+    branches = {b.id: b for b in Branch.query.filter_by(is_deleted=False).all()}
+    agg = {}
+    for sid, dest_id, orig_id, promised, updated in rows:
+        stamp = delivered_on.get(sid) or updated
+        ddate = stamp.date() if stamp else None
+        if ddate is None or ddate < window_start:
+            continue
+        bid = dest_id or orig_id
+        if not bid:
+            continue
+        on_time, total = agg.get(bid, (0, 0))
+        agg[bid] = (on_time + (1 if ddate <= promised else 0), total + 1)
+    out = []
+    for bid, (on_time, total) in agg.items():
+        branch = branches.get(bid)
+        if not branch or total == 0:
+            continue
+        out.append(
+            {
+                "name": branch.city or branch.name,
+                "rate": round(on_time * 100 / total, 1),
+                "on_time": on_time,
+                "total": total,
+            }
+        )
+    out.sort(key=lambda r: (-r["rate"], -r["total"]))
+    return out[:3]
+
 
 
 @main_bp.route("/")
@@ -111,6 +387,159 @@ def index():
     delivered = shipments_q.filter_by(shipment_status="DELIVERED").count()
     failed = shipments_q.filter_by(shipment_status="DELIVERY_FAILED").count()
     weekly_activity = _build_weekly_activity(shipments_q)
+    today = date.today()
+    now_utc = datetime.utcnow()
+    today_start = datetime.combine(today, datetime.min.time())
+    tomorrow_start = today_start + timedelta(days=1)
+
+    # ---- Operations Overview metrics (real scoped data only) ----
+    # Week-over-week change in bookings: last 7 days vs the prior 7 days.
+    last7_booked = shipments_q.filter(Shipment.booked_at >= now_utc - timedelta(days=7)).count()
+    prior7_booked = shipments_q.filter(
+        Shipment.booked_at >= now_utc - timedelta(days=14),
+        Shipment.booked_at < now_utc - timedelta(days=7),
+    ).count()
+    if prior7_booked > 0:
+        wow_pct = round((last7_booked - prior7_booked) * 100 / prior7_booked, 1)
+        wow_hint = f"{wow_pct:+.1f}% vs last week"
+    elif last7_booked > 0:
+        wow_pct = None
+        wow_hint = "New this week"
+    else:
+        wow_pct = None
+        wow_hint = "No bookings in the last 2 weeks"
+    denom = delivered + failed
+    success_rate = round(delivered * 100 / denom, 1) if denom else None
+
+    # Today strip (Super Admin only): exactly the four SS1 items, scoped.
+    today_admin = None
+    if super_admin:
+        late_count = shipments_q.filter(
+            Shipment.promised_delivery_date.isnot(None),
+            Shipment.promised_delivery_date < today,
+            Shipment.shipment_status.notin_(["DELIVERED", "CANCELLED", "RETURNED_TO_SENDER"]),
+        ).count()
+        rescheduled_ids = {
+            sid
+            for (sid,) in DeliveryAttempt.query.filter_by(outcome="RESCHEDULED", is_deleted=False)
+            .with_entities(DeliveryAttempt.shipment_id)
+            .all()
+        }
+        failed_filters = [
+            Shipment.shipment_status == "DELIVERY_FAILED",
+            or_(
+                Shipment.reschedule_status.is_(None),
+                Shipment.reschedule_status != "PENDING",
+            ),
+        ]
+        if rescheduled_ids:
+            failed_filters.append(~Shipment.id.in_(rescheduled_ids))
+        failed_to_reschedule = shipments_q.filter(*failed_filters).count()
+        cod_pending = CodHandover.query.filter_by(
+            handover_status="PENDING_APPROVAL", is_deleted=False
+        ).count()
+        pend_ref_q = (
+            Refund.query.join(Refund.payment)
+            .join(Invoice, Invoice.id == Refund.payment.property.mapper.class_.invoice_id)
+            .join(Shipment, Invoice.shipment_id == Shipment.id)
+            .filter(Refund.refund_status == "PENDING", Refund.is_deleted == False)
+        )
+        pending_refunds = pend_ref_q.count()
+        today_admin = [
+            {"label": "Late parcels", "count": late_count, "url": url_for("shipments.index", status="LATE"), "tone": "bad"},
+            {"label": "Failed to reschedule", "count": failed_to_reschedule, "url": url_for("shipments.index", status="DELIVERY_FAILED"), "tone": "warn"},
+            {"label": "COD deposits to approve", "count": cod_pending, "url": url_for("finance.handovers", tab="pending"), "tone": "warn"},
+            {"label": "Pending refund", "count": pending_refunds, "url": url_for("finance.refunds", tab="pending"), "tone": "info"},
+        ]
+    else:
+        # Other staff roles keep their existing scoped counts for the strip.
+        failed_to_reschedule = shipments_q.filter_by(shipment_status="DELIVERY_FAILED").count()
+
+    # Booking chart series: 7 days daily, 30 days daily, 90 days weekly.
+    booking_charts = {
+        "7": _svg_line_series(_build_daily_activity(shipments_q, 7)),
+        "30": _svg_line_series(_build_daily_activity(shipments_q, 30)),
+        "90": _svg_line_series(_build_weekly_buckets(shipments_q, 90)),
+    }
+    booking_charts["7"]["title"] = "Bookings this week"
+    booking_charts["7"]["subtitle"] = "Parcels booked per day"
+    booking_charts["30"]["title"] = "Bookings this month"
+    booking_charts["30"]["subtitle"] = "Parcels booked per day · last 30 days"
+    booking_charts["90"]["title"] = "Bookings last 90 days"
+    booking_charts["90"]["subtitle"] = "Parcels booked per week · last 90 days"
+    booked_count = max(0, total_shipments - delivered - in_transit - failed)
+
+    # KPI sparklines: 7 daily counts per metric.
+    spark_total = _sparkline_path([d["value"] for d in _build_daily_activity(shipments_q, 7)])
+    spark_transit = _sparkline_path(
+        [
+            shipments_q.filter(
+                Shipment.booked_at >= datetime.combine(d, datetime.min.time()),
+                Shipment.booked_at < datetime.combine(d + timedelta(days=1), datetime.min.time()),
+                Shipment.shipment_status.in_(
+                    ["IN_TRANSIT", "OUT_FOR_DELIVERY", "AT_ORIGIN_HUB", "AT_DESTINATION_HUB"]
+                ),
+            ).count()
+            for d in [today - timedelta(days=i) for i in range(6, -1, -1)]
+        ]
+    )
+    delivered_daily = _daily_status_history_counts(shipments_q, "DELIVERED", 7)
+    if delivered_daily is None:
+        delivered_daily = [
+            shipments_q.filter(
+                Shipment.booked_at >= datetime.combine(d, datetime.min.time()),
+                Shipment.booked_at < datetime.combine(d + timedelta(days=1), datetime.min.time()),
+                Shipment.shipment_status == "DELIVERED",
+            ).count()
+            for d in [today - timedelta(days=i) for i in range(6, -1, -1)]
+        ]
+    failed_daily = _daily_status_history_counts(shipments_q, "DELIVERY_FAILED", 7)
+    if failed_daily is None:
+        failed_daily = [
+            shipments_q.filter(
+                Shipment.booked_at >= datetime.combine(d, datetime.min.time()),
+                Shipment.booked_at < datetime.combine(d + timedelta(days=1), datetime.min.time()),
+                Shipment.shipment_status == "DELIVERY_FAILED",
+            ).count()
+            for d in [today - timedelta(days=i) for i in range(6, -1, -1)]
+        ]
+    spark_delivered = _sparkline_path(delivered_daily)
+    spark_failed = _sparkline_path(failed_daily)
+
+    branch_on_time = _branch_on_time_rates(shipments_q, 30)
+
+    # Revenue today + COD collected today (Super Admin / Branch Manager /
+    # Finance only — other roles do not see money figures). Revenue uses
+    # Payment.paid_at, the date the money was actually received.
+    show_money = bool(super_admin or is_bm or is_fin)
+    revenue_today_paisa = 0
+    cod_today_paisa = 0
+    if show_money:
+        rev_q = (
+            Payment.query.join(Invoice, Payment.invoice_id == Invoice.id)
+            .join(Shipment, Invoice.shipment_id == Shipment.id)
+            .filter(
+                Payment.payment_status == "SETTLED",
+                Payment.paid_at >= today_start,
+                Payment.paid_at < tomorrow_start,
+                Payment.is_deleted == False,
+            )
+        )
+        if not super_admin:
+            rev_q = scope_by_branch(rev_q, Shipment.origin_branch_id, Shipment.destination_branch_id)
+        revenue_today_paisa = sum(p.amount_paisa for p in rev_q.all())
+        cod_q = (
+            CodCollection.query.join(Shipment, CodCollection.shipment_id == Shipment.id)
+            .filter(
+                CodCollection.collection_status == "COLLECTED",
+                CodCollection.collected_at >= today_start,
+                CodCollection.collected_at < tomorrow_start,
+                CodCollection.is_deleted == False,
+            )
+        )
+        if not super_admin:
+            cod_q = scope_by_branch(cod_q, Shipment.origin_branch_id, Shipment.destination_branch_id)
+        cod_today_paisa = sum(c.amount_paisa for c in cod_q.all())
 
     # Scoped financial figures
     total_revenue_paisa = 0
@@ -318,11 +747,101 @@ def index():
     today_items = build_today(current_user, employee=emp_obj, driver=drv_obj, customer=cust_obj)
     today_date = datetime.utcnow().strftime("%a, %d %b %Y")
 
+    if is_cust:
+        # ---- Customer dashboard ("My Parcels") ----
+        cid = current_user.customer.id if current_user.customer else -1
+        cust_obj = getattr(current_user, "customer", None)
+        first_name = ((cust_obj.full_name if cust_obj else None) or current_user.full_name or "there").split()[0]
+        active_q = shipments_q.filter(
+            Shipment.shipment_status.notin_(["DELIVERED", "CANCELLED", "RETURNED_TO_SENDER"])
+        )
+        active_count = active_q.count()
+        arriving_today = shipments_q.filter(
+            Shipment.promised_delivery_date == today,
+            Shipment.shipment_status.notin_(["DELIVERED", "CANCELLED"]),
+        ).count()
+        if active_count == 0:
+            cust_subline = "You have no parcels on the way right now."
+        elif arriving_today == 1:
+            cust_subline = (
+                f"You have {active_count} parcel{'s' if active_count != 1 else ''} on the way. "
+                "One arrives today."
+            )
+        elif arriving_today > 1:
+            cust_subline = (
+                f"You have {active_count} parcels on the way. {arriving_today} arrive today."
+            )
+        else:
+            cust_subline = (
+                f"You have {active_count} parcel{'s' if active_count != 1 else ''} on the way. "
+                "No parcel arrives today."
+            )
+        unpaid_invoices = (
+            Invoice.query.filter_by(customer_id=cid, invoice_status="ISSUED", is_deleted=False)
+            .order_by(Invoice.due_at.asc())
+            .all()
+        )
+        balance_due_paisa = sum(inv.amount_due_paisa for inv in unpaid_invoices)
+        earliest_due = unpaid_invoices[0].due_at if unpaid_invoices else None
+        customer_parcels = []
+        for s in active_q.order_by(Shipment.booked_at.desc()).limit(5).all():
+            item_desc = (
+                s.items[0].description
+                if s.items
+                else (s.parcel_category.name if s.parcel_category else "Parcel")
+            )
+            customer_parcels.append(
+                {
+                    "shipment": s,
+                    "stage": _parcel_stage(s),
+                    "item": item_desc,
+                    "expected": _expected_text(s, today),
+                }
+            )
+        to_rate_shipment = (
+            Shipment.query.filter_by(customer_id=cid, shipment_status="DELIVERED", is_deleted=False)
+            .outerjoin(CustomerFeedback, CustomerFeedback.shipment_id == Shipment.id)
+            .filter(CustomerFeedback.id.is_(None))
+            .order_by(Shipment.booked_at.desc())
+            .first()
+        )
+        to_rate_label = None
+        if to_rate_shipment:
+            stamp = to_rate_shipment.updated_at or to_rate_shipment.booked_at
+            if stamp and stamp.date() == today:
+                to_rate_label = "delivered today"
+            elif stamp and stamp.date() == today - timedelta(days=1):
+                to_rate_label = "delivered yesterday"
+            elif stamp:
+                to_rate_label = f"delivered {stamp.strftime('%d %b')}"
+            else:
+                to_rate_label = "delivered"
+        return render_template(
+            "main/customer_dashboard.html",
+            branch_name=branch_name,
+            today_date=today_date,
+            first_name=first_name,
+            cust_subline=cust_subline,
+            active_count=active_count,
+            delivered_count=delivered,
+            balance_due_paisa=balance_due_paisa,
+            balance_due_str=paisa_to_pkr(balance_due_paisa),
+            unpaid_invoices=unpaid_invoices,
+            unpaid_count=len(unpaid_invoices),
+            earliest_due=earliest_due,
+            customer_parcels=customer_parcels,
+            to_rate_shipment=to_rate_shipment,
+            to_rate_label=to_rate_label,
+            three_demo_bookings=three_demo_bookings,
+            showcase_entries=showcase_entries,
+        )
+
     return render_template(
         "main/dashboard.html",
         is_cust=is_cust,
         branch_name=branch_name,
         today_items=today_items,
+        today_admin=today_admin,
         today_date=today_date,
         total_shipments=total_shipments,
         at_booking=at_booking,
@@ -330,6 +849,21 @@ def index():
         out_for_delivery=out_for_delivery,
         delivered=delivered,
         failed=failed,
+        booked_count=booked_count,
+        wow_pct=wow_pct,
+        wow_hint=wow_hint,
+        success_rate=success_rate,
+        active_routes=active_routes,
+        failed_to_reschedule=failed_to_reschedule,
+        spark_total=spark_total,
+        spark_transit=spark_transit,
+        spark_delivered=spark_delivered,
+        spark_failed=spark_failed,
+        booking_charts=booking_charts,
+        branch_on_time=branch_on_time,
+        show_money=show_money,
+        revenue_today_paisa=revenue_today_paisa,
+        cod_today_paisa=cod_today_paisa,
         row2_cards=row2_cards,
         org=org,
         weekly_activity=weekly_activity,
