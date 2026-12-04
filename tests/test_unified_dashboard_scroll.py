@@ -20,20 +20,22 @@ def test_base_html_sidebar_uses_app_shell():
 
 
 def test_app_shell_css_single_unified_scrollbar():
-    """Verify app-shell.css and modern-ui.css define unified layout and single page scroll."""
+    """Verify app-shell.css provides independent desktop scroll panes for sidebar and main content."""
     with open(os.path.join("app", "static", "css", "app-shell.css"), "r", encoding="utf-8") as f:
         shell_css = f.read()
     assert ".app-shell{" in shell_css
     assert ".app-side{" in shell_css
     assert ".kpi-grid{" in shell_css
-    assert "overflow-y:auto" not in shell_css
-    assert "max-height:calc(100vh" not in shell_css
+    assert "height:calc(100vh - 56px);overflow:hidden" in shell_css
+    assert ".app-side{height:100%;overflow-y:auto}" in shell_css
+    assert ".app-main{height:100%;overflow-y:auto;overscroll-behavior:contain}" in shell_css
 
     with open(os.path.join("app", "static", "css", "modern-ui.css"), "r", encoding="utf-8") as f:
         css = f.read()
     assert "html {" in css
     assert "overflow-y: auto" in css
     assert "overflow-y: visible" in css
+    assert "main:not(.app-main)" in css
 
 
 def test_dashboard_renders_single_document_flow(client, app):

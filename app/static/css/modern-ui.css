@@ -20,10 +20,10 @@ body {
     overflow-y: visible;
     overflow-x: hidden;
 }
-main {
-    height: auto !important;
-    max-height: none !important;
-    overflow-y: visible !important;
+main:not(.app-main) {
+    height: auto;
+    max-height: none;
+    overflow-y: visible;
 }
 
 /* Shared buttons */

@@ -1,16 +1,30 @@
 :root{--navy:#0b2450;--blue:#1259d9;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bg:#f4f6fb;--card:#fff;--ok:#16a34a;--warn:#d97706;--bad:#dc2626}
 body{background:var(--bg);color:var(--ink)}
 
-/* ---- Shell: fixed-width sidebar, one collective page scroll ---- */
+/* ---- Shell: pinned top bar + two independent mouse-scrollable panes ---- */
+.app-topbar{min-height:56px;height:56px;flex:0 0 56px}
 .app-shell{display:flex;align-items:stretch;min-height:calc(100vh - 56px)}
-.app-side{flex:0 0 248px;width:248px;background:var(--navy)}
+.app-side{flex:0 0 248px;width:248px;background:var(--navy);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.22) transparent}
 .app-side-inner{padding:12px 10px 24px}
 .app-side .section-header{color:#8fa8d6;font-size:.68rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;padding:12px 12px 4px}
 .app-side .nav-link{display:flex;align-items:center;gap:10px;color:#d6e2f8;font-size:.875rem;padding:7px 12px;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .app-side .nav-link i{flex:0 0 18px;text-align:center}
 .app-side .nav-link:hover,.app-side .nav-link.active{background:rgba(255,255,255,.12);color:#fff}
-.app-main{flex:1 1 auto;min-width:0;padding:24px 28px}
-@media(max-width:991px){.app-side{display:none}.app-main{padding:16px}}
+.app-main{flex:1 1 auto;min-width:0;padding:24px 28px;display:flex;flex-direction:column}
+.app-content{flex:1 0 auto}
+.app-main>footer{margin-top:24px;padding:14px 0 4px;background:transparent;border-top:1px solid var(--line)}
+@media(min-width:992px){
+  body.app-auth-body{height:100vh;overflow:hidden}
+  .app-shell{height:calc(100vh - 56px);overflow:hidden}
+  .app-side{height:100%;overflow-y:auto}
+  .app-main{height:100%;overflow-y:auto;overscroll-behavior:contain}
+}
+@media(max-width:991px){
+  .app-topbar{height:auto}
+  .app-shell{display:block}
+  .app-side{display:none}
+  .app-main{padding:16px}
+}
 
 /* ---- Page head ---- */
 .pg-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:20px}
