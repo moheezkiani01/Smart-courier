@@ -183,6 +183,16 @@
     {% endfor %}
   </div>
 
+  {% if caps.can_view_audit_logs %}
+  <section class="mb-3">
+    <a href="{{ url_for('admin.recycle_bin') }}" class="d-flex justify-content-between align-items-center text-decoration-none border rounded px-3 py-2 bg-white shadow-sm">
+      <span><i class="bi bi-trash3 me-2"></i><strong>Recycle Bin</strong>
+        <span class="text-muted">— {{ recycle_bin_count }} deleted item{{ 's' if recycle_bin_count != 1 else '' }} waiting. Restore or delete permanently.</span></span>
+      <span class="badge bg-danger">{{ recycle_bin_count }}</span>
+    </a>
+  </section>
+  {% endif %}
+
   <!-- Organisation at a glance: Super Admin / Branch Manager, exactly 8 tiles (4 x 2) -->
   {% if org %}
   <section class="glance">

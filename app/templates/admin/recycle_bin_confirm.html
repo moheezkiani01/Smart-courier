@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Delete Permanently?{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card shadow-sm border-danger">
+            <div class="card-header bg-danger text-white">
+                <h2 class="h5 mb-0"><i class="bi bi-exclamation-octagon me-2"></i>Permanently delete this item?</h2>
+            </div>
+            <div class="card-body">
+                <p class="mb-1">You are about to <strong>permanently</strong> delete:</p>
+                <div class="border rounded p-3 mb-3 bg-light">
+                    <span class="badge bg-secondary">{{ entry.label }}</span>
+                    <strong class="ms-2">{{ name }}</strong>
+                    {% if detail %}<br><small class="text-muted">{{ detail }}</small>{% endif %}
+                    <br><small class="text-muted">Record ID #{{ obj.id }}</small>
+                </div>
+                <p class="text-danger"><strong>This cannot be undone.</strong> The row will be removed from the database, not just hidden. A snapshot of it is kept in the Audit Logs.</p>
+
+                {% if cascades %}
+                <div class="alert alert-warning" role="alert">
+                    <i class="bi bi-diagram-3 me-2"></i>
+                    <strong>Deleting this will also permanently delete:</strong>
+                    <ul class="mb-0 mt-2">
+                        {% for c in cascades %}
+                        <li>{{ c.count }} {{ c.label }}(s)</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+
+                {% if blockers %}
+                <div class="alert alert-danger" role="alert">
+                    <i class="bi bi-ban me-2"></i>
+                    <strong>This item cannot be permanently deleted yet:</strong>
+                    <ul class="mb-0 mt-2">
+                        {% for b in blockers %}
+                        <li>{{ b.count }} {{ b.label }}(s) still reference it (via <code>{{ b.column }}</code>)</li>
+                        {% endfor %}
+                    </ul>
+                    <p class="mb-0 mt-2">Restore or reassign those records first, then try again. The item stays safely in the Recycle Bin.</p>
+                </div>
+                {% endif %}
+
+                <div class="d-flex gap-2 mt-4">
+                    {% if not blockers %}
+                    <form action="{{ url_for('admin.recycle_bin_delete', type_key=entry.key, obj_id=obj.id) }}" method="POST" class="d-inline">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-danger">
+                            <i class="bi bi-trash3 me-1"></i>Yes, delete permanently
+                        </button>
+                    </form>
+                    {% endif %}
+                    <a href="{{ url_for('admin.recycle_bin') }}" class="btn btn-outline-secondary">Keep it in the Recycle Bin</a>
+                    <form action="{{ url_for('admin.recycle_bin_restore', type_key=entry.key, obj_id=obj.id) }}" method="POST" class="d-inline ms-auto">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-outline-success">
+                            <i class="bi bi-arrow-counterclockwise me-1"></i>Restore instead
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

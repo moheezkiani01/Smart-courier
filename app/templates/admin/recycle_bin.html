@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}Recycle Bin{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-1">
+    <div>
+        <h2 class="h3 mb-0"><i class="bi bi-trash3 me-2"></i>Recycle Bin</h2>
+        <p class="text-muted mb-0">Everything deleted anywhere in the system lands here. Restore it, or delete it permanently.</p>
+    </div>
+    <span class="badge bg-danger fs-6">{{ total }} item{{ 's' if total != 1 else '' }}</span>
+</div>
+
+<div class="alert alert-warning mt-3 mb-4" role="alert">
+    <i class="bi bi-exclamation-triangle me-2"></i>
+    <strong>Permanent delete cannot be undone.</strong>
+    Restoring puts the item back in its normal list exactly as it was. Every restore and permanent delete is written to the Audit Logs.
+</div>
+
+<div class="card shadow-sm border-0 mb-3">
+    <div class="card-body">
+        <form class="row g-2 align-items-end" method="GET">
+            <div class="col-md-4">
+                <label class="form-label small text-muted mb-1" for="bin-type">Type</label>
+                <select class="form-select" id="bin-type" name="type">
+                    <option value="">All types ({{ total }})</option>
+                    {% for r in registry %}
+                    {% set c = type_counts.get(r.key, 0) %}
+                    {% if c > 0 %}
+                    <option value="{{ r.key }}" {{ 'selected' if type_key == r.key else '' }}>{{ r.label }} ({{ c }})</option>
+                    {% endif %}
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-5">
+                <label class="form-label small text-muted mb-1" for="bin-q">Search</label>
+                <input type="text" class="form-control" id="bin-q" name="q" placeholder="Tracking number, name, email..." value="{{ search or '' }}">
+            </div>
+            <div class="col-md-3 d-flex gap-2">
+                <button type="submit" class="btn btn-primary"><i class="bi bi-search me-1"></i>Filter</button>
+                {% if type_key or search %}
+                <a href="{{ url_for('admin.recycle_bin') }}" class="btn btn-outline-secondary">Clear</a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="card shadow-sm border-0">
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Type</th>
+                        <th>Item</th>
+                        <th>Deleted by</th>
+                        <th>Deleted at (UTC)</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in items %}
+                    <tr>
+                        <td><span class="badge bg-secondary">{{ item.entry.label }}</span></td>
+                        <td>
+                            <strong>{{ item.name }}</strong>
+                            {% if item.detail %}<br><small class="text-muted">{{ item.detail }}</small>{% endif %}
+                            {% if item.entry.endpoint %}
+                            <br><small><a href="{{ url_for(item.entry.endpoint) }}">View list <i class="bi bi-box-arrow-up-right"></i></a></small>
+                            {% endif %}
+                        </td>
+                        <td>{{ item.deleted_by }}</td>
+                        <td class="text-nowrap">{{ format_datetime(item.deleted_at) if item.deleted_at else '—' }}</td>
+                        <td class="text-end text-nowrap">
+                            <form action="{{ url_for('admin.recycle_bin_restore', type_key=item.entry.key, obj_id=item.obj.id) }}" method="POST" class="d-inline">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" class="btn btn-sm btn-outline-success" title="Restore this item">
+                                    <i class="bi bi-arrow-counterclockwise me-1"></i>Restore
+                                </button>
+                            </form>
+                            <a href="{{ url_for('admin.recycle_bin_delete', type_key=item.entry.key, obj_id=item.obj.id) }}" class="btn btn-sm btn-outline-danger" title="Delete permanently">
+                                <i class="bi bi-trash3 me-1"></i>Delete
+                            </a>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="5" class="text-center py-5">
+                            <i class="bi bi-trash3 fs-1 text-muted d-block mb-2"></i>
+                            <strong>Recycle Bin is empty.</strong>
+                            <p class="text-muted mb-0">
+                                {% if type_key or search %}
+                                Nothing matches this filter. <a href="{{ url_for('admin.recycle_bin') }}">Show everything</a>.
+                                {% else %}
+                                Nothing has been deleted yet. When someone deletes anything, it will appear here first — never gone straight away.
+                                {% endif %}
+                            </p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% if total_pages > 1 %}
+    <div class="card-footer d-flex justify-content-between align-items-center">
+        <span class="text-muted small">Page {{ page }} of {{ total_pages }} ({{ total }} items)</span>
+        <nav>
+            <ul class="pagination mb-0">
+                <li class="page-item {{ 'disabled' if page <= 1 else '' }}">
+                    <a class="page-link" href="{{ url_for('admin.recycle_bin', type=type_key, q=search, page=page-1) }}">Previous</a>
+                </li>
+                {% for p in range(1, total_pages + 1) %}
+                {% if p == 1 or p == total_pages or (p >= page - 2 and p <= page + 2) %}
+                <li class="page-item {{ 'active' if p == page else '' }}">
+                    <a class="page-link" href="{{ url_for('admin.recycle_bin', type=type_key, q=search, page=p) }}">{{ p }}</a>
+                </li>
+                {% endif %}
+                {% endfor %}
+                <li class="page-item {{ 'disabled' if page >= total_pages else '' }}">
+                    <a class="page-link" href="{{ url_for('admin.recycle_bin', type=type_key, q=search, page=page+1) }}">Next</a>
+                </li>
+            </ul>
+        </nav>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

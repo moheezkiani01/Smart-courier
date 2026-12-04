@@ -657,3 +657,95 @@ def sync_viva_accounts():
             for a in res.get("accounts", [])
         ],
     }
+
+
+# RECYCLE BIN — Super Admin only. Every soft-deleted row in the system
+# lands here; the admin can restore it or permanently delete it.
+@admin_bp.route("/recycle-bin", methods=["GET"])
+@login_required
+@roles_required("SUPER_ADMIN")
+def recycle_bin():
+    from app.services import recycle_bin_service as bin_service
+
+    type_key = (request.args.get("type") or "").strip() or None
+    search = (request.args.get("q") or "").strip() or None
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+    except ValueError:
+        page = 1
+    items, total, total_pages = bin_service.list_deleted(
+        type_key=type_key, search=search, page=page
+    )
+    return render_template(
+        "admin/recycle_bin.html",
+        items=items,
+        total=total,
+        total_pages=total_pages,
+        page=page,
+        type_key=type_key,
+        search=search,
+        type_counts=bin_service.type_counts(),
+        registry=bin_service.RECYCLE_BIN_REGISTRY,
+    )
+
+
+@admin_bp.route("/recycle-bin/<type_key>/<int:obj_id>/restore", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN")
+def recycle_bin_restore(type_key, obj_id):
+    from app.services import recycle_bin_service as bin_service
+
+    entry, obj = bin_service.find_deleted(type_key, obj_id)
+    if entry is None or obj is None:
+        flash("That item is not in the Recycle Bin (it may already be restored).", "warning")
+        return redirect(url_for("admin.recycle_bin"))
+    name = bin_service.restore_item(entry, obj, actor_id=current_user.id)
+    flash(f"Restored {entry['label']} '{name}'. It is back in its normal list.", "success")
+    return redirect(url_for("admin.recycle_bin"))
+
+
+@admin_bp.route("/recycle-bin/<type_key>/<int:obj_id>/delete", methods=["GET", "POST"])
+@login_required
+@roles_required("SUPER_ADMIN")
+def recycle_bin_delete(type_key, obj_id):
+    from app.services import recycle_bin_service as bin_service
+
+    entry, obj = bin_service.find_deleted(type_key, obj_id)
+    if entry is None or obj is None:
+        flash("That item is not in the Recycle Bin (it may already be gone).", "warning")
+        return redirect(url_for("admin.recycle_bin"))
+    name = bin_service.display_name(entry, obj)
+    detail = bin_service.display_detail(entry, obj)
+    blockers = bin_service.find_blockers(entry, obj)
+    cascades = bin_service.find_cascade_targets(entry, obj)
+    if request.method == "POST":
+        if blockers:
+            blocking = "; ".join(
+                f"{b['count']} {b['label'].lower()}(s) via '{b['column']}'"
+                for b in blockers[:3]
+            )
+            flash(
+                f"Cannot permanently delete {entry['label']} '{name}': "
+                f"{blocking} still reference it. Restore or reassign them first.",
+                "danger",
+            )
+            return redirect(url_for("admin.recycle_bin"))
+        ok, _, result = bin_service.permanently_delete(entry, obj, actor_id=current_user.id)
+        if ok:
+            flash(f"Permanently deleted {entry['label']} '{result}'. This cannot be undone.", "success")
+        else:
+            flash(
+                f"Could not permanently delete {entry['label']} '{name}': "
+                f"{result or 'the database refused the delete'}. Nothing was deleted.",
+                "danger",
+            )
+        return redirect(url_for("admin.recycle_bin"))
+    return render_template(
+        "admin/recycle_bin_confirm.html",
+        entry=entry,
+        obj=obj,
+        name=name,
+        detail=detail,
+        blockers=blockers,
+        cascades=cascades,
+    )

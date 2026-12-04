@@ -149,6 +149,29 @@ def create_app(config_name=None):
         from app.security.rbac import get_user_capabilities
         return dict(caps=get_user_capabilities(current_user) if current_user.is_authenticated else {})
 
+    @app.context_processor
+    def inject_recycle_bin_count():
+        """Live Recycle Bin badge for the sidebar (Super Admin only).
+
+        Computed once per request and cached on ``g`` — it is a COUNT
+        across every registered entity type, so it is only run when the
+        signed-in user can actually open the bin.
+        """
+        from flask import g
+        from flask_login import current_user
+
+        if not current_user.is_authenticated or not current_user.has_role("SUPER_ADMIN"):
+            return dict(recycle_bin_count=0)
+        if not hasattr(g, "recycle_bin_count"):
+            try:
+                from app.services.recycle_bin_service import total_count
+
+                g.recycle_bin_count = total_count()
+            except Exception:
+                # The badge must never break a page render.
+                g.recycle_bin_count = 0
+        return dict(recycle_bin_count=g.recycle_bin_count)
+
     @app.after_request
     def add_cache_control_headers(response):
         from flask_login import current_user
