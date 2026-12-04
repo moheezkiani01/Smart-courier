@@ -375,6 +375,66 @@ def register_commands(app):
             click.echo(f"{idx:<3} {s['role_name']:<17} {s['target_email']:<32} {ex_str:<8} {s['status']:<10} {hr_str}")
         click.echo("=" * 95 + "\n")
 
+    @app.cli.command("seed-dashboard-demo")
+    @click.option("--confirm", is_flag=True, default=False, help="Confirm intentional dashboard demo dataset seeding")
+    @click.option("--dry-run", is_flag=True, default=False, help="Preview prospective records without database writes")
+    @click.option("--production-demo", is_flag=True, default=False, help="Explicit confirmation required when seeding production environment")
+    @with_appcontext
+    def seed_dashboard_demo_command(confirm, dry_run, production_demo):
+        """Seed a few real entries in every dashboard area (opt-in only).
+
+        Prints a per-item PASS/FAIL table and exits non-zero when any
+        area is below its minimum, so a failed run is obvious.
+        """
+        is_prod = (os.environ.get("APP_ENV") == "production" or current_app.config.get("ENV") == "production")
+        if is_prod and not production_demo:
+            raise click.ClickException(
+                "Dashboard demo seeding in production requires explicit confirmation. "
+                "Pass '--production-demo --confirm' to populate the demonstration dataset."
+            )
+        if not confirm and not dry_run:
+            raise click.ClickException(
+                "Dashboard demo seeding requires explicit confirmation. "
+                "Run with '--confirm' to seed records, or '--dry-run' to preview."
+            )
+        from app.services.dashboard_demo_seed_service import (
+            format_report_table,
+            seed_dashboard_demo,
+        )
+
+        res, count = seed_dashboard_demo(dry_run=dry_run)
+        click.echo(format_report_table(res))
+        if res.get("marker_error"):
+            click.echo(f"!!! WARNING: {res['marker_error']}", err=True)
+        if res.get("failures"):
+            raise click.ClickException(
+                f"Dashboard demo seed completed with {len(res['failures'])} FAILED item(s): "
+                f"{', '.join(res['failures'])}."
+            )
+        click.echo(f"[+] Dashboard demo pack ready (status={res['status']}, created={count}).")
+
+    @app.cli.command("check-dashboard-demo")
+    @with_appcontext
+    def check_dashboard_demo_command():
+        """Re-check the live database against the dashboard minimums.
+
+        Runs the same queries the admin dashboard uses and prints a
+        per-item PASS/FAIL table; exits non-zero when any area is empty.
+        """
+        from app.services.dashboard_demo_seed_service import (
+            format_report_table,
+            verify_dashboard_demo,
+        )
+
+        res = verify_dashboard_demo()
+        click.echo(format_report_table(res))
+        if res.get("failures"):
+            raise click.ClickException(
+                f"Dashboard demo check FAILED for {len(res['failures'])} area(s): "
+                f"{', '.join(res['failures'])}."
+            )
+        click.echo("[+] Dashboard demo check passed: every area is populated.")
+
     @app.cli.command("seed-branch-staff")
     @with_appcontext
     def seed_branch_staff_command():
@@ -424,5 +484,32 @@ def register_commands(app):
                 seed_branch_staff()
             else:
                 click.echo("[+] deploy-init: branch staff & Pakistani pack already seeded.")
+
+            # Dashboard demo pack: a few real entries in every dashboard
+            # area. Idempotent, so every Render restart is safe. Failures
+            # are logged loudly here -- a failed item must never pass
+            # unnoticed in the startup logs.
+            from app.services.dashboard_demo_seed_service import (
+                format_report_table,
+                seed_dashboard_demo,
+            )
+
+            click.echo("[*] deploy-init: seeding dashboard demo pack...")
+            demo_res, demo_created = seed_dashboard_demo()
+            click.echo(format_report_table(demo_res))
+            if demo_res.get("failures"):
+                click.echo(
+                    "!!! WARNING: dashboard demo seed FAILED for "
+                    f"{len(demo_res['failures'])} item(s): "
+                    f"{', '.join(demo_res['failures'])} — those dashboard "
+                    "areas may still look empty. Run "
+                    "'flask --app run.py check-dashboard-demo' to re-check.",
+                    err=True,
+                )
+            else:
+                click.echo(
+                    f"[+] deploy-init: dashboard demo pack ready "
+                    f"(status={demo_res['status']}, created={demo_created})."
+                )
 
 
