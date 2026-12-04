@@ -346,6 +346,58 @@ def _branch_on_time_rates(shipments_q, days=30):
     return out[:3]
 
 
+def _branch_delivery_counts(shipments_q, days=30):
+    """Delivered-parcel counts per destination branch over the last ``days``
+    days (delivery date = latest DELIVERED status-history entry, else
+    updated_at). Shown only as a plain count — never as a rate — when no
+    branch qualifies for an on-time rate, so the branch panel is not left
+    as an empty white box."""
+    today = datetime.utcnow().date()
+    window_start = today - timedelta(days=days)
+    rows = (
+        shipments_q.filter(Shipment.shipment_status == "DELIVERED")
+        .with_entities(
+            Shipment.id,
+            Shipment.destination_branch_id,
+            Shipment.origin_branch_id,
+            Shipment.updated_at,
+        )
+        .all()
+    )
+    if not rows:
+        return []
+    ids = [r[0] for r in rows]
+    delivered_on = {}
+    for sid, changed_at in (
+        ShipmentStatusHistory.query.filter(
+            ShipmentStatusHistory.shipment_id.in_(ids),
+            ShipmentStatusHistory.new_status == "DELIVERED",
+            ShipmentStatusHistory.is_deleted == False,
+        )
+        .with_entities(ShipmentStatusHistory.shipment_id, ShipmentStatusHistory.changed_at)
+        .all()
+    ):
+        if changed_at and (sid not in delivered_on or changed_at > delivered_on[sid]):
+            delivered_on[sid] = changed_at
+    branches = {b.id: b for b in Branch.query.filter_by(is_deleted=False).all()}
+    agg = {}
+    for sid, dest_id, orig_id, updated in rows:
+        stamp = delivered_on.get(sid) or updated
+        ddate = stamp.date() if stamp else None
+        if ddate is None or ddate < window_start:
+            continue
+        bid = dest_id or orig_id
+        if not bid:
+            continue
+        agg[bid] = agg.get(bid, 0) + 1
+    out = []
+    for bid, count in agg.items():
+        branch = branches.get(bid)
+        if branch:
+            out.append({"name": branch.city or branch.name, "count": count})
+    out.sort(key=lambda r: -r["count"])
+    return out[:3]
+
 
 @main_bp.route("/")
 def index():
@@ -507,6 +559,7 @@ def index():
     spark_failed = _sparkline_path(failed_daily)
 
     branch_on_time = _branch_on_time_rates(shipments_q, 30)
+    branch_deliveries = _branch_delivery_counts(shipments_q, 30) if not branch_on_time else []
 
     # Revenue today + COD collected today (Super Admin / Branch Manager /
     # Finance only — other roles do not see money figures). Revenue uses
@@ -861,6 +914,7 @@ def index():
         spark_failed=spark_failed,
         booking_charts=booking_charts,
         branch_on_time=branch_on_time,
+        branch_deliveries=branch_deliveries,
         show_money=show_money,
         revenue_today_paisa=revenue_today_paisa,
         cod_today_paisa=cod_today_paisa,

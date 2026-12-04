@@ -47,7 +47,8 @@ def test_customer_dashboard_renders_modern_charts(client):
     html = res.data.decode("utf-8")
     assert "sc-dashboard" in html
     assert "My Parcels" in html
-    assert "Assalam o Alaikum" in html
+    assert "Welcome back" in html
+    assert "Assalam o Alaikum" not in html
     assert "Parcels in progress" in html
     assert "sc-cust-banner" in html
     assert "sc-timeline" in html

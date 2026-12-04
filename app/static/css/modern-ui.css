@@ -143,7 +143,7 @@ main:not(.app-main) {
     border-radius: 50%;
     z-index: -1;
 }
-.sc-parcel-card {
+.sc-login-hero .sc-parcel-card {
     position: absolute;
     bottom: 0; right: 1%;
     display: flex;
@@ -157,10 +157,10 @@ main:not(.app-main) {
     border-radius: 12px;
     box-shadow: 0 10px 22px rgba(0,0,0,.15);
 }
-.sc-parcel-card > i:first-child { color: var(--smart-orange); font-size: 1.4rem; }
-.sc-parcel-card strong { display: block; font-size: .8rem; }
-.sc-parcel-card small { display: block; color: var(--smart-muted); font-size: .68rem; }
-.sc-parcel-card > i:last-child { margin-left: auto; }
+.sc-login-hero .sc-parcel-card > i:first-child { color: var(--smart-orange); font-size: 1.4rem; }
+.sc-login-hero .sc-parcel-card strong { display: block; font-size: .8rem; }
+.sc-login-hero .sc-parcel-card small { display: block; color: var(--smart-muted); font-size: .68rem; }
+.sc-login-hero .sc-parcel-card > i:last-child { margin-left: auto; }
 .sc-hero-features {
     display: flex;
     flex-wrap: wrap;

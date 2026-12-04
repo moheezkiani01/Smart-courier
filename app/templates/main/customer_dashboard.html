@@ -30,7 +30,7 @@
   <!-- Greeting banner -->
   <section class="sc-cust-banner">
     <div>
-      <h1>Assalam o Alaikum, {{ first_name }}</h1>
+      <h1>Welcome back, {{ first_name }}</h1>
       <p>{{ cust_subline }}</p>
     </div>
     <div class="sc-cust-stats">
@@ -50,14 +50,14 @@
 
       {% for p in customer_parcels %}
       {% set s = p.shipment %}
-      <article class="sc-parcel-card">
-        <div class="sc-parcel-top">
+      <article class="sc-cust-parcel">
+        <div class="sc-cust-parcel-top">
           <div>
-            <a class="sc-parcel-track" href="{{ url_for('tracking.view', tracking_number=s.tracking_number) }}">{{ s.tracking_number }}</a>
-            <div class="sc-parcel-item">{{ p.item }}</div>
+            <a class="sc-cust-parcel-track" href="{{ url_for('tracking.view', tracking_number=s.tracking_number) }}">{{ s.tracking_number }}</a>
+            <div class="sc-cust-parcel-item">{{ p.item }}</div>
           </div>
           <div class="d-flex align-items-center gap-2 flex-wrap">
-            <span class="sc-parcel-route">{{ s.origin_branch.city }} &rarr; {{ s.destination_branch.city if s.destination_branch else '—' }}</span>
+            <span class="sc-cust-parcel-route">{{ s.origin_branch.city }} &rarr; {{ s.destination_branch.city if s.destination_branch else '—' }}</span>
             {{ status_pill(s.shipment_status) }}
           </div>
         </div>
@@ -70,7 +70,7 @@
           </div>
           {% endfor %}
         </div>
-        <div class="sc-parcel-foot">
+        <div class="sc-cust-parcel-foot">
           <span><i class="bi bi-clock me-1"></i>{{ p.expected }}</span>
           <a href="{{ url_for('tracking.view', tracking_number=s.tracking_number) }}">Track</a>
         </div>

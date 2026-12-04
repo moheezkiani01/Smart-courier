@@ -346,7 +346,7 @@
                 <a class="side-user-card" href="{{ url_for('auth.profile') }}">
                     <span class="side-avatar">{{ _initials }}</span>
                     <span class="side-user-meta">
-                        <strong>{{ current_user.full_name }}</strong>
+                        <strong title="{{ current_user.full_name }}">{{ current_user.full_name }}</strong>
                         <small>{% if current_user.roles %}{{ current_user.roles[0].name.replace('_', ' ').title() }}{% else %}User{% endif %}{% if branch_name is defined and branch_name %} · {{ branch_name }}{% endif %}</small>
                     </span>
                 </a>

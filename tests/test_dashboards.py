@@ -129,7 +129,8 @@ def test_customer_dashboard_shows_ss2_sections(client):
     assert res.status_code == 200
     html = res.data.decode("utf-8")
 
-    assert "Assalam o Alaikum" in html
+    assert "Welcome back" in html
+    assert "Assalam o Alaikum" not in html
     assert "Parcels in progress" in html
     assert "sc-cust-banner" in html
     assert "sc-timeline" in html
@@ -227,3 +228,104 @@ def test_staff_roles_keep_admin_dashboard(client):
         assert "Operations Overview" in html
         assert card in html, f"Missing '{card}' for {email}"
         client.post("/auth/logout", follow_redirects=True)
+
+
+def test_customer_greeting_is_welcome_back(client):
+    """The customer banner greets with 'Welcome back', never the old
+    'Assalam o Alaikum' greeting."""
+    login_as(client, "customer@smartcourier.pk")
+    res = client.get("/")
+    assert res.status_code == 200
+    html = res.data.decode("utf-8")
+    assert "Welcome back" in html
+    assert "Assalam o Alaikum" not in html
+    client.post("/auth/logout", follow_redirects=True)
+
+
+def test_customer_parcel_card_class_is_not_the_login_card(client):
+    """The dashboard parcel card uses the renamed .sc-cust-parcel class.
+    The bare .sc-parcel-card class belongs to the login hero only and must
+    never appear in dashboard HTML — it carried absolute positioning that
+    floated the card out of the main column."""
+    login_as(client, "customer@smartcourier.pk")
+    res = client.get("/")
+    assert res.status_code == 200
+    html = res.data.decode("utf-8")
+    assert "sc-cust-parcel" in html
+    assert "sc-parcel-card" not in html
+    assert "sc-cust-parcel-track" in html
+    client.post("/auth/logout", follow_redirects=True)
+
+
+def test_login_parcel_card_css_is_scoped_to_login_hero():
+    """modern-ui.css may only style .sc-parcel-card inside the login hero,
+    so it can never leak absolute positioning onto a dashboard again."""
+    import os
+
+    css_path = os.path.join(
+        os.path.dirname(__file__), "..", "app", "static", "css", "modern-ui.css"
+    )
+    with open(css_path, encoding="utf-8") as fh:
+        css = fh.read()
+    assert ".sc-login-hero .sc-parcel-card" in css
+    for line in css.splitlines():
+        if "sc-parcel-card" in line:
+            assert ".sc-login-hero .sc-parcel-card" in line, line
+
+
+def test_customer_parcel_renders_inside_main_column(client, app):
+    """At least one active parcel renders inside the main column markup:
+    its tracking number appears after 'Parcels in progress' and before the
+    right rail — not only in a floating element elsewhere on the page."""
+    with app.app_context():
+        me = Customer.query.filter_by(email="customer@smartcourier.pk").first()
+        mine = [
+            s.tracking_number
+            for s in Shipment.query.filter_by(customer_id=me.id, is_deleted=False)
+            .filter(
+                Shipment.shipment_status.notin_(
+                    ["DELIVERED", "CANCELLED", "RETURNED_TO_SENDER"]
+                )
+            )
+            .order_by(Shipment.booked_at.desc())
+            .limit(5)
+            .all()
+        ]
+    assert mine, "seed customer should have active parcels for this check"
+    login_as(client, "customer@smartcourier.pk")
+    res = client.get("/")
+    assert res.status_code == 200
+    html = res.data.decode("utf-8")
+    head = html.index("Parcels in progress")
+    rail = html.index("sc-cust-rail")
+    for tracking in mine:
+        pos = html.index(tracking)
+        assert head < pos < rail, f"{tracking} is not inside the main column"
+    client.post("/auth/logout", follow_redirects=True)
+
+
+def test_admin_branch_panel_fills_when_no_on_time_rate(client):
+    """The branch panel always shows something real: either on-time rates
+    or, when no branch qualifies for a rate, the honest per-branch
+    delivered counts instead of an empty white box. Tracking numbers and
+    charges never wrap mid-value in either case."""
+    login_as(client, "admin@smartcourier.pk")
+    res = client.get("/")
+    assert res.status_code == 200
+    html = res.data.decode("utf-8")
+    assert "Branch on-time rate" in html
+    assert ("Deliveries by branch" in html) or ("%" in html and "sc-branch-fill" in html)
+    assert 'class="sc-nowrap sc-track"' in html
+    assert 'class="text-end fw-semibold sc-nowrap"' in html
+    client.post("/auth/logout", follow_redirects=True)
+
+
+def test_sidebar_user_card_carries_full_name_title(client):
+    """The sidebar user name carries its full name as a title tooltip, so a
+    long name is never silently cut off."""
+    login_as(client, "admin@smartcourier.pk")
+    res = client.get("/")
+    assert res.status_code == 200
+    html = res.data.decode("utf-8")
+    assert 'title="Super Admin"' in html
+    client.post("/auth/logout", follow_redirects=True)

@@ -127,11 +127,11 @@
           <tbody>
           {% for s in recent_shipments %}
             <tr>
-              <td><a href="{{ url_for('shipments.show', shipment_id=s.id) }}" class="fw-semibold text-decoration-none">{{ s.tracking_number }}</a></td>
+              <td class="sc-nowrap sc-track"><a href="{{ url_for('shipments.show', shipment_id=s.id) }}" class="fw-semibold text-decoration-none">{{ s.tracking_number }}</a></td>
               <td>{{ s.customer.full_name }}</td>
               <td>{{ s.origin_branch.city }} &rarr; {{ s.destination_branch.city if s.destination_branch else '—' }}</td>
               <td>{{ status_pill(s.shipment_status) }}</td>
-              <td class="text-end fw-semibold">{{ paisa_to_pkr(s.total_charge_paisa) }}</td>
+              <td class="text-end fw-semibold sc-nowrap">{{ paisa_to_pkr(s.total_charge_paisa) }}</td>
             </tr>
           {% else %}
             <tr><td colspan="5" class="text-center text-muted py-4">No shipments yet.</td></tr>
@@ -151,7 +151,17 @@
         </div>
         {% endfor %}
       {% else %}
-        <p class="text-muted mb-0">No delivered parcels with a promised date in the last 30 days.</p>
+        <p class="text-muted">No delivered parcels with a promised date in the last 30 days, so no on-time rate can be shown yet.</p>
+        {% if branch_deliveries %}
+        <div class="sc-branch-sub">Deliveries by branch · last 30 days</div>
+        {% set _max_del = branch_deliveries|map(attribute='count')|max %}
+        {% for b in branch_deliveries %}
+        <div class="sc-branch-row">
+          <div class="sc-branch-top"><span>{{ b.name }}</span><b>{{ b.count }} delivered</b></div>
+          <div class="sc-branch-track"><div class="sc-branch-fill" style="width: {{ (100 * b.count / _max_del)|round|int }}%; background: {{ ['#2563eb', '#0ea5e9', '#f59e0b'][loop.index0 % 3] }};"></div></div>
+        </div>
+        {% endfor %}
+        {% endif %}
       {% endif %}
       {% if show_money %}
       <div class="sc-money-row">
