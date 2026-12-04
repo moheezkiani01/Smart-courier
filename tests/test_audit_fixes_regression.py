@@ -172,8 +172,8 @@ def test_a19_no_plaintext_passwords_in_public_html(client):
     assert b"AdminPass@1234" not in res_home.data
     assert b"Password123!" not in res_home.data
 
-def test_a23_invoice_status_reopens_after_refund(app):
-    """Verify paid invoice correctly reverts to ISSUED after refund (A23)."""
+def test_a23_invoice_status_reopens_only_on_reversal(app):
+    """Verify standard refund sets PARTIALLY_REFUNDED without reopening balance, while PAYMENT_REVERSAL reopens due balance."""
     with app.app_context():
         emp = Employee.query.first()
         invoice = Invoice.query.filter_by(invoice_status="PAID", is_deleted=False).first()
@@ -195,15 +195,32 @@ def test_a23_invoice_status_reopens_after_refund(app):
             invoice.payments.append(payment)
             db.session.commit()
 
-        # Issue partial refund
         refund_amount = 1000  # 10 PKR
-        FinanceService.process_refund(
+        FinanceService.request_refund(
             payment_id=payment.id,
             amount_paisa=refund_amount,
+            reason_code="DAMAGED_LOST",
             reason="Damaged parcel claim",
-            authorized_by_employee_id=emp.id,
+            method="CASH",
+            reference_code=None,
+            requester=emp,
             actor_user_id=1,
+            is_super=True,
         )
 
+        assert invoice.invoice_status == "PARTIALLY_REFUNDED"
+        assert invoice.amount_due_paisa == 0
+
+        FinanceService.request_refund(
+            payment_id=payment.id,
+            amount_paisa=refund_amount,
+            reason_code="PAYMENT_REVERSAL",
+            reason="Bounced cheque portion",
+            method="BANK_TRANSFER",
+            reference_code="REV-001",
+            requester=emp,
+            actor_user_id=1,
+            is_super=True,
+        )
         assert invoice.invoice_status == "ISSUED"
         assert invoice.amount_due_paisa == refund_amount

@@ -14,7 +14,7 @@
             <h5 class="fw-semibold mb-3"><i class="bi bi-geo-alt-fill text-danger me-2"></i>Quick Parcel Tracking</h5>
             <form action="{{ url_for('tracking.search') }}" method="GET" class="row g-2">
                 <div class="col-md-8">
-                    <input type="text" name="tracking_number" class="form-control form-control-lg" placeholder="Enter tracking code (e.g. SC-LHR-2026-01)" required>
+                    <input type="text" name="tracking_number" class="form-control form-control-lg" placeholder="e.g. SC26123E074E" required>
                 </div>
                 <div class="col-md-4">
                     <button type="submit" class="btn btn-warning btn-lg w-100 fw-bold">Track Parcel</button>

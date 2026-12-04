@@ -1,8 +1,55 @@
+import json
 from datetime import datetime
 from app.extensions import db
 from app.models.finance import Invoice, Payment, Refund, CodCollection, CodRemittance
 from app.models.shipments import Shipment
+from app.models.support import AppSetting
+from app.security.scope import require_branch
 from app.services.audit_service import log_audit
+
+REASON_LABELS = [
+    ("CANCELLED_SHIPMENT", "Cancelled shipment"),
+    ("DAMAGED_LOST", "Damaged or lost parcel"),
+    ("OVERCHARGE", "Overcharge"),
+    ("DUPLICATE_PAYMENT", "Duplicate payment"),
+    ("PAYMENT_REVERSAL", "Payment reversal (bounced)"),
+    ("OTHER", "Other"),
+]
+REASON_CODES = {code for code, _ in REASON_LABELS}
+
+
+def get_refund_auto_limit_paisa() -> int:
+    """Return auto-approve refund limit in paisa from app_settings (default Rs 2,000)."""
+    row = AppSetting.query.filter_by(setting_key="refund_auto_limit_pkr", is_deleted=False).first()
+    if row and row.value_json:
+        try:
+            val = json.loads(row.value_json)
+            if isinstance(val, dict):
+                val = val.get("limit_pkr", 2000)
+            pkr = int(float(val))
+            if pkr >= 0:
+                return pkr * 100
+        except (ValueError, TypeError):
+            pass
+    return 200000
+
+
+def sync_invoice_status(inv, actor_user_id=None):
+    """Synchronize invoice status after payment or processed refund without reopening paid refunds."""
+    if inv.invoice_status == "CANCELLED":
+        return
+    if inv.amount_due_paisa > 0:
+        new = "ISSUED"
+    elif inv.total_received_paisa and inv.total_refunded_paisa >= inv.total_received_paisa:
+        new = "REFUNDED"
+    elif inv.total_refunded_paisa > 0:
+        new = "PARTIALLY_REFUNDED"
+    else:
+        new = "PAID"
+    if new != inv.invoice_status:
+        inv.invoice_status = new
+        inv.updated_at = datetime.utcnow()
+        inv.updated_by = actor_user_id
 
 class FinanceService:
     @staticmethod
@@ -35,11 +82,7 @@ class FinanceService:
         db.session.add(payment)
         db.session.flush()
 
-        # Check if invoice is fully settled
-        if invoice.total_paid_paisa >= invoice.total_paisa:
-            invoice.invoice_status = "PAID"
-            invoice.updated_at = datetime.utcnow()
-            invoice.updated_by = actor_user_id
+        sync_invoice_status(invoice, actor_user_id)
 
         log_audit(
             action="PAYMENT_RECEIVED",
@@ -53,55 +96,122 @@ class FinanceService:
         return payment
 
     @staticmethod
-    def process_refund(
+    def request_refund(
         payment_id: int,
         amount_paisa: int,
+        reason_code: str,
         reason: str,
-        authorized_by_employee_id: int,
+        method: str,
+        reference_code: str | None,
+        requester,
         actor_user_id: int,
+        is_super: bool = False,
+        auto_limit_paisa: int | None = None,
     ) -> Refund:
+        reason = (reason or "").strip()
+        if reason_code not in REASON_CODES:
+            raise ValueError("Select a refund reason.")
+        if len(reason) < 5:
+            raise ValueError("Please describe the reason (at least 5 characters).")
         if amount_paisa <= 0:
-            raise ValueError("Refund amount must be positive.")
+            raise ValueError("Refund amount must be greater than zero.")
+        if method not in ("CASH", "BANK_TRANSFER"):
+            raise ValueError("Select how the money is returned.")
+        ref_clean = (reference_code or "").strip() or None
+        if method == "BANK_TRANSFER" and not ref_clean:
+            raise ValueError("Enter the bank transfer reference.")
+        if not requester:
+            raise ValueError("Your account has no staff profile. Ask an administrator to run the profile fix.")
 
         payment = Payment.query.filter_by(id=payment_id, is_deleted=False).with_for_update().first()
-        if not payment:
-            raise ValueError("Payment record not found.")
+        if not payment or payment.payment_status != "SETTLED":
+            raise ValueError("Payment not found.")
 
-        existing_refunded = sum(r.amount_paisa for r in payment.refunds if r.refund_status == "PROCESSED" and not r.is_deleted)
-        if existing_refunded + amount_paisa > payment.amount_paisa:
-            raise ValueError(f"Refund exceeds settled payment amount. Available to refund: {payment.amount_paisa - existing_refunded} paisa.")
+        already = sum(
+            r.amount_paisa
+            for r in payment.refunds
+            if r.refund_status in ("PENDING", "PROCESSED") and not r.is_deleted
+        )
+        available = payment.amount_paisa - already
+        if amount_paisa > available:
+            raise ValueError(f"You can refund at most {available / 100:,.2f} PKR on this payment.")
 
-        refund = Refund(
+        if auto_limit_paisa is None:
+            auto_limit_paisa = get_refund_auto_limit_paisa()
+
+        now = datetime.utcnow()
+        immediate = is_super or amount_paisa <= auto_limit_paisa
+        r = Refund(
             payment_id=payment.id,
-            authorized_by_employee_id=authorized_by_employee_id,
+            requested_by_employee_id=requester.id,
+            authorized_by_employee_id=requester.id if immediate else None,
             amount_paisa=amount_paisa,
-            reason=reason.strip(),
-            refund_status="PROCESSED",
-            requested_at=datetime.utcnow(),
-            processed_at=datetime.utcnow(),
+            reason_code=reason_code,
+            reason=reason,
+            method=method,
+            reference_code=ref_clean,
+            refund_status="PROCESSED" if immediate else "PENDING",
+            requested_at=now,
+            processed_at=now if immediate else None,
             created_by=actor_user_id,
         )
-        db.session.add(refund)
-        payment.refunds.append(refund)
+        db.session.add(r)
+        payment.refunds.append(r)
         db.session.flush()
 
-        # Update invoice status if no longer fully covered
-        invoice = payment.invoice
-        if invoice.total_paid_paisa < invoice.total_paisa:
-            invoice.invoice_status = "ISSUED"
-            invoice.updated_at = datetime.utcnow()
-            invoice.updated_by = actor_user_id
+        if immediate:
+            sync_invoice_status(payment.invoice, actor_user_id)
 
         log_audit(
-            action="REFUND_ISSUED",
-            entity_type="Payment",
-            entity_id=payment.id,
-            after={"refund_amount_paisa": amount_paisa, "reason": reason},
+            action="REFUND_PROCESSED" if immediate else "REFUND_REQUESTED",
+            entity_type="Refund",
+            entity_id=r.id,
+            after={"amount_paisa": amount_paisa, "reason_code": reason_code, "status": r.refund_status},
             user_id=actor_user_id,
         )
-
         db.session.commit()
-        return refund
+        return r
+
+    @staticmethod
+    def decide_refund(
+        refund_id: int,
+        approver,
+        approve: bool,
+        note: str | None,
+        actor_user_id: int,
+        is_super: bool = False,
+    ) -> Refund:
+        if not approver:
+            raise ValueError("Your account has no staff profile. Ask an administrator to run the profile fix.")
+        r = Refund.query.filter_by(id=refund_id, is_deleted=False).with_for_update().first()
+        if not r or r.refund_status != "PENDING":
+            raise ValueError("This refund has already been decided.")
+        if r.requested_by_employee_id == approver.id:
+            raise ValueError("You cannot approve a refund that you requested.")
+        if not is_super:
+            require_branch(r.payment.invoice.shipment.origin_branch_id)
+        note_clean = (note or "").strip() or None
+        if not approve and len(note_clean or "") < 5:
+            raise ValueError("Please give a reason for rejecting.")
+
+        r.refund_status = "PROCESSED" if approve else "REJECTED"
+        r.authorized_by_employee_id = approver.id
+        r.decision_note = note_clean
+        r.processed_at = datetime.utcnow()
+        r.updated_at = datetime.utcnow()
+        r.updated_by = actor_user_id
+        if approve:
+            sync_invoice_status(r.payment.invoice, actor_user_id)
+
+        log_audit(
+            action="REFUND_APPROVED" if approve else "REFUND_REJECTED",
+            entity_type="Refund",
+            entity_id=r.id,
+            after={"status": r.refund_status, "note": note_clean},
+            user_id=actor_user_id,
+        )
+        db.session.commit()
+        return r
 
     @staticmethod
     def collect_cod(shipment_id: int, driver_id: int, amount_paisa: int, actor_user_id: int) -> CodCollection:

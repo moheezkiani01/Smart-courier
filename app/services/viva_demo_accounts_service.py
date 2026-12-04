@@ -319,8 +319,11 @@ def ensure_viva_demo_accounts(
             elif ur.is_deleted:
                 ur.is_deleted = False
 
-        # Link employee profile if applicable
-        if spec.get("employee_no") and branch:
+        # Link employee profile if applicable (including SUPER_ADMIN via ensure_staff_profile)
+        if role_code == "SUPER_ADMIN" and branch:
+            from app.services.init_service import ensure_staff_profile
+            ensure_staff_profile(user, branch=branch)
+        elif spec.get("employee_no") and branch:
             emp = Employee.query.filter_by(user_id=user.id).first()
             if not emp:
                 emp = Employee.query.filter_by(employee_no=spec["employee_no"]).first()

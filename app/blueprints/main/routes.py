@@ -131,7 +131,11 @@ def index():
             Shipment.destination_branch_id,
         )
         all_invs = inv_q.all()
-        total_revenue_paisa = sum(inv.total_paisa for inv in all_invs if inv.invoice_status == "PAID")
+        total_revenue_paisa = sum(
+            inv.total_paid_paisa
+            for inv in all_invs
+            if inv.invoice_status in ("PAID", "PARTIALLY_REFUNDED")
+        )
         issued_invs = [inv for inv in all_invs if inv.invoice_status == "ISSUED"]
         open_invoices = len(issued_invs)
         due_paisa = sum(inv.amount_due_paisa for inv in issued_invs)
@@ -194,6 +198,14 @@ def index():
     # Organization at a glance (Super Admin / Branch Manager, exactly 8 tiles)
     org = None
     if not is_cust and not is_driver and (super_admin or is_bm):
+        pend_ref_q = (
+            Refund.query.join(Refund.payment)
+            .join(Invoice, Invoice.id == Refund.payment.property.mapper.class_.invoice_id)
+            .join(Shipment, Invoice.shipment_id == Shipment.id)
+            .filter(Refund.refund_status == "PENDING", Refund.is_deleted == False)
+        )
+        if not super_admin:
+            pend_ref_q = scope_by_branch(pend_ref_q, Shipment.origin_branch_id, Shipment.destination_branch_id)
         org = {
             "branches": Branch.query.filter(Branch.is_deleted == False, _in(Branch.id)).count(),
             "hubs": Hub.query.filter(Hub.is_deleted == False, _in(Hub.branch_id)).count(),
@@ -209,7 +221,7 @@ def index():
             ),
             "vehicles": Vehicle.query.filter(Vehicle.is_deleted == False, _in(Vehicle.branch_id)).count(),
             "pending_pickups": pending_pickups,
-            "pending_refunds": Refund.query.filter(Refund.refund_status == "PENDING", Refund.is_deleted == False).count(),
+            "pending_refunds": pend_ref_q.count(),
         }
 
     # Build Row 2 KPI cards (always 4 uniform cards for every role)

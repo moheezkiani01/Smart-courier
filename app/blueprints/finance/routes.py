@@ -1,67 +1,307 @@
+import csv
+import io
+import json
+import logging
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from flask import render_template, redirect, url_for, flash, request, abort, Response
 from flask_login import login_required, current_user
+from sqlalchemy import func, or_
 from app.extensions import db
 from app.blueprints.finance import finance_bp
 from app.security.rbac import roles_required
 from app.security.scope import is_super, scope_by_branch, require_any_branch, require_branch, my_branch_ids
+from app.models.catalog import Customer
 from app.models.dispatch import Driver
 from app.models.finance import Invoice, Payment, Refund, CodCollection, CodRemittance, Discount, CodHandover
-from app.models.organization import Employee
+from app.models.organization import Branch, Employee
 from app.models.shipments import Shipment
+from app.models.support import AppSetting
 from app.forms.finance_forms import PaymentForm, CodRemittanceForm, RefundForm, CashReceiveForm
-from app.services.finance_service import FinanceService
+from app.services.audit_service import log_audit
+from app.services.finance_service import FinanceService, REASON_LABELS, get_refund_auto_limit_paisa
 from app.services.cod_handover_service import CodHandoverService
-from app.utils.helpers import paisa_to_pkr
+from app.utils.helpers import paisa_to_pkr, pkr_to_paisa, flash_route_error
+
+log = logging.getLogger(__name__)
+MAX_BULK = 200
+REASON_LABEL_MAP = dict(REASON_LABELS)
+
+
+def _acting_employee():
+    emp = getattr(current_user, "employee", None)
+    if not emp or emp.is_deleted:
+        raise ValueError("Your account has no staff profile. Ask an administrator to run the profile fix.")
+    return emp
+
+
+def _visible_invoices_query():
+    q = (
+        Invoice.query.filter(Invoice.is_deleted == False)
+        .join(Shipment, Invoice.shipment_id == Shipment.id)
+        .join(Customer, Invoice.customer_id == Customer.id)
+    )
+    if current_user.has_role("CUSTOMER") and not is_super():
+        cid = current_user.customer.id if current_user.customer else -1
+        return q.filter(Invoice.customer_id == cid)
+    return scope_by_branch(q, Shipment.origin_branch_id, Shipment.destination_branch_id)
+
+
+def _apply_filters(q, args):
+    term = (args.get("q") or "").strip()
+    if term:
+        like = f"%{term}%"
+        q = q.filter(
+            or_(
+                Invoice.invoice_number.ilike(like),
+                Customer.full_name.ilike(like),
+                Shipment.tracking_number.ilike(like),
+            )
+        )
+    status = (args.get("status") or "").strip().upper()
+    if status == "OVERDUE":
+        q = q.filter(Invoice.invoice_status == "ISSUED", Invoice.due_at < datetime.utcnow())
+    elif status:
+        q = q.filter(Invoice.invoice_status == status)
+    for key, op in (("date_from", ">="), ("date_to", "<=")):
+        raw = (args.get(key) or "").strip()
+        if raw:
+            try:
+                d = datetime.strptime(raw, "%Y-%m-%d")
+            except ValueError:
+                continue
+            if key == "date_to":
+                d = d.replace(hour=23, minute=59, second=59)
+            q = q.filter(Invoice.issued_at >= d if op == ">=" else Invoice.issued_at <= d)
+    branch_id = args.get("branch_id", type=int)
+    if branch_id and is_super():
+        q = q.filter(or_(Shipment.origin_branch_id == branch_id, Shipment.destination_branch_id == branch_id))
+    return q
+
+
+def _company():
+    settings = {
+        s.setting_key.lower(): s.value_json
+        for s in AppSetting.query.filter_by(is_deleted=False).all()
+    }
+
+    def _val(key, default=""):
+        raw = settings.get(key)
+        if not raw:
+            return default
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return str(parsed.get("name") or default)
+            return str(parsed)
+        except (ValueError, TypeError):
+            return str(raw)
+
+    return {
+        "name": _val("company_name", "Smart Courier"),
+        "address": _val("company_address", ""),
+        "phone": _val("company_phone", "") or _val("support_phone", ""),
+        "ntn": _val("company_ntn", ""),
+        "footer": _val("invoice_footer", "Thank you for choosing Smart Courier."),
+    }
 
 
 @finance_bp.route("/invoices", methods=["GET"])
 @login_required
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "BRANCH_MANAGER", "CUSTOMER")
 def invoices():
-    q = request.args.get("q", "").strip()
-    status_filter = request.args.get("status", "").strip()
-    query = Invoice.query.filter_by(is_deleted=False)
-
-    if current_user.has_role("CUSTOMER") and not is_super():
-        if hasattr(current_user, "customer") and current_user.customer:
-            query = query.filter_by(customer_id=current_user.customer.id)
-        else:
-            query = query.filter(Invoice.id == -1)
-    elif not is_super():
-        query = scope_by_branch(
-            query.join(Shipment, Invoice.shipment_id == Shipment.id),
-            Shipment.origin_branch_id,
-            Shipment.destination_branch_id,
-        )
-
-    if q:
-        query = query.filter(Invoice.invoice_number.contains(q))
-    if status_filter:
-        query = query.filter(Invoice.invoice_status == status_filter)
-
-    invoice_list = query.order_by(Invoice.issued_at.desc()).all()
-    return render_template("finance/invoices.html", invoices=invoice_list, q=q, current_status=status_filter)
+    filtered_q = _apply_filters(_visible_invoices_query(), request.args)
+    count_val, total_billed = (
+        filtered_q.with_entities(
+            func.count(Invoice.id),
+            func.coalesce(func.sum(Invoice.total_paisa), 0),
+        ).first()
+        or (0, 0)
+    )
+    invoice_list = filtered_q.order_by(Invoice.issued_at.desc(), Invoice.id.desc()).all()
+    summary = {
+        "count": count_val or 0,
+        "total_paisa": total_billed or 0,
+        "received_paisa": sum(i.total_received_paisa for i in invoice_list),
+        "refunded_paisa": sum(i.total_refunded_paisa for i in invoice_list),
+        "due_paisa": sum(i.amount_due_paisa for i in invoice_list),
+    }
+    branches = Branch.query.filter_by(is_deleted=False).order_by(Branch.name).all() if is_super() else []
+    return render_template(
+        "finance/invoices.html",
+        invoices=invoice_list,
+        summary=summary,
+        branches=branches,
+        q=(request.args.get("q") or "").strip(),
+        current_status=(request.args.get("status") or "").strip().upper(),
+        date_from=(request.args.get("date_from") or "").strip(),
+        date_to=(request.args.get("date_to") or "").strip(),
+        branch_id=request.args.get("branch_id", type=int),
+    )
 
 
 @finance_bp.route("/invoices/<int:invoice_id>", methods=["GET"])
 @login_required
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "BRANCH_MANAGER", "CUSTOMER")
 def invoice_detail(invoice_id):
-    invoice = Invoice.query.filter_by(id=invoice_id, is_deleted=False).first_or_404()
-
-    if current_user.has_role("CUSTOMER") and not is_super():
-        if not (current_user.customer and current_user.customer.id == invoice.customer_id):
-            abort(403)
-    elif invoice.shipment:
-        require_any_branch(invoice.shipment.origin_branch_id, invoice.shipment.destination_branch_id)
+    Invoice.query.filter_by(id=invoice_id, is_deleted=False).first_or_404()
+    invoice = _visible_invoices_query().filter(Invoice.id == invoice_id).first()
+    if not invoice:
+        abort(403)
 
     payment_form = PaymentForm()
-    payment_form.amount_paisa.data = invoice.amount_due_paisa
+    payment_form.amount_pkr.data = (Decimal(invoice.amount_due_paisa) / Decimal(100)).quantize(Decimal("0.01"))
     refund_form = RefundForm()
+    preselect_reason = (request.args.get("refund_reason") or "").strip().upper()
+    if preselect_reason in REASON_LABEL_MAP:
+        refund_form.reason_code.data = preselect_reason
 
-    return render_template("finance/invoice_detail.html", invoice=invoice, payment_form=payment_form, refund_form=refund_form)
+    auto_limit_paisa = get_refund_auto_limit_paisa()
+    return render_template(
+        "finance/invoice_detail.html",
+        invoice=invoice,
+        payment_form=payment_form,
+        refund_form=refund_form,
+        auto_limit_paisa=auto_limit_paisa,
+        reason_labels=REASON_LABELS,
+        preselect_reason=preselect_reason,
+    )
+
+
+@finance_bp.route("/invoices/<int:invoice_id>/print", methods=["GET"])
+@login_required
+@roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "BRANCH_MANAGER", "CUSTOMER")
+def invoice_print(invoice_id):
+    Invoice.query.filter_by(id=invoice_id, is_deleted=False).first_or_404()
+    inv = _visible_invoices_query().filter(Invoice.id == invoice_id).first()
+    if not inv:
+        abort(403)
+    log_audit("INVOICE_PRINTED", "Invoice", inv.id, user_id=current_user.id)
+    db.session.commit()
+    return render_template(
+        "finance/invoice_print.html",
+        invoices=[inv],
+        company=_company(),
+        now_str=datetime.utcnow().strftime("%d %b %Y %H:%M"),
+    )
+
+
+@finance_bp.route("/invoices/print", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "FINANCE_OFFICER")
+def invoices_print_bulk():
+    q = _visible_invoices_query()
+    if request.form.get("all_filtered") == "1":
+        q = _apply_filters(q, request.form)
+    else:
+        try:
+            ids = [int(i) for i in request.form.getlist("invoice_ids")]
+        except ValueError:
+            abort(400)
+        if not ids:
+            flash("Tick at least one invoice to print.", "warning")
+            return redirect(url_for("finance.invoices"))
+        q = q.filter(Invoice.id.in_(ids))
+
+    total = q.count()
+    if total == 0:
+        flash("No invoices match.", "warning")
+        return redirect(url_for("finance.invoices"))
+    if total > MAX_BULK:
+        flash(f"{total} invoices match. Narrow the date range to {MAX_BULK} or fewer, then print again.", "warning")
+        redirect_params = {
+            k: v
+            for k, v in request.form.to_dict(flat=True).items()
+            if k in ("q", "status", "date_from", "date_to", "branch_id") and v
+        }
+        return redirect(url_for("finance.invoices", **redirect_params))
+
+    invs = q.order_by(Invoice.issued_at, Invoice.id).all()
+    log_audit("INVOICES_PRINTED_BULK", "Invoice", invs[0].id if invs else 0, after={"count": len(invs)}, user_id=current_user.id)
+    db.session.commit()
+    return render_template(
+        "finance/invoice_print.html",
+        invoices=invs,
+        company=_company(),
+        now_str=datetime.utcnow().strftime("%d %b %Y %H:%M"),
+    )
+
+
+@finance_bp.route("/invoices/export.csv", methods=["GET"])
+@login_required
+@roles_required("SUPER_ADMIN", "FINANCE_OFFICER")
+def invoices_export():
+    invs = _apply_filters(_visible_invoices_query(), request.args).order_by(Invoice.issued_at).all()
+
+    def safe(v):
+        s = "" if v is None else str(v)
+        return "'" + s if s[:1] in ("=", "+", "-", "@") else s
+
+    def pkr(p):
+        return f"{(p or 0) / 100:.2f}"
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([
+        "Invoice No", "Issued", "Due date", "Customer", "Tracking", "From", "To",
+        "Subtotal", "Discount", "Tax", "Total", "Received", "Refunded",
+        "Net received", "Balance due", "Status",
+    ])
+    for i in invs:
+        s = i.shipment
+        w.writerow([
+            safe(i.invoice_number),
+            i.issued_at.strftime("%Y-%m-%d"),
+            i.due_at.strftime("%Y-%m-%d"),
+            safe(i.customer.full_name),
+            safe(s.tracking_number),
+            safe(s.origin_branch.city if s.origin_branch else ""),
+            safe(s.destination_branch.city if s.destination_branch else ""),
+            pkr(i.subtotal_paisa),
+            pkr(i.discount_paisa),
+            pkr(i.tax_paisa),
+            pkr(i.total_paisa),
+            pkr(i.total_received_paisa),
+            pkr(i.total_refunded_paisa),
+            pkr(i.total_paid_paisa),
+            pkr(i.amount_due_paisa),
+            i.invoice_status,
+        ])
+    log_audit("INVOICES_EXPORTED", "Invoice", invs[0].id if invs else 0, after={"count": len(invs)}, user_id=current_user.id)
+    db.session.commit()
+    return Response(
+        "\ufeff" + buf.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename=invoices_{datetime.utcnow():%Y-%m-%d}.csv"},
+    )
+
+
+@finance_bp.route("/customers/<int:customer_id>/statement", methods=["GET"])
+@login_required
+@roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "CUSTOMER")
+def customer_statement(customer_id):
+    customer = Customer.query.filter_by(id=customer_id, is_deleted=False).first_or_404()
+    if current_user.has_role("CUSTOMER") and not is_super():
+        if not (current_user.customer and current_user.customer.id == customer.id):
+            abort(403)
+    args = request.args.to_dict(flat=True)
+    invs = _apply_filters(_visible_invoices_query().filter(Invoice.customer_id == customer.id), args).order_by(Invoice.issued_at.asc()).all()
+    totals = {
+        "billed": sum(i.total_paisa for i in invs),
+        "received": sum(i.total_received_paisa for i in invs),
+        "refunded": sum(i.total_refunded_paisa for i in invs),
+        "closing_due": sum(i.amount_due_paisa for i in invs),
+    }
+    return render_template(
+        "finance/customer_statement.html",
+        customer=customer,
+        invoices=invs,
+        totals=totals,
+        date_from=(request.args.get("date_from") or "").strip(),
+        date_to=(request.args.get("date_to") or "").strip(),
+        company=_company(),
+        now_str=datetime.utcnow().strftime("%d %b %Y %H:%M"),
+    )
 
 
 @finance_bp.route("/payments", methods=["POST"])
@@ -70,10 +310,18 @@ def invoice_detail(invoice_id):
 def record_payment():
     try:
         invoice_id = int(request.form.get("invoice_id", 0))
-        amount_paisa = int(request.form.get("amount_paisa", 0))
     except (ValueError, TypeError):
-        flash("Invalid invoice or payment parameters.", "danger")
+        flash("Invalid invoice parameter.", "danger")
         return redirect(url_for("finance.invoices"))
+
+    raw_pkr = request.form.get("amount_pkr")
+    if raw_pkr is not None and str(raw_pkr).strip() != "":
+        amount_paisa = pkr_to_paisa(raw_pkr)
+    else:
+        try:
+            amount_paisa = int(request.form.get("amount_paisa", 0))
+        except (ValueError, TypeError):
+            amount_paisa = 0
 
     if not invoice_id or amount_paisa <= 0:
         flash("Valid invoice and positive payment amount are required.", "danger")
@@ -86,22 +334,67 @@ def record_payment():
     method = request.form.get("method")
     reference = request.form.get("reference_code", "").strip() or None
 
-    emp_id = current_user.employee.id if hasattr(current_user, "employee") and current_user.employee else None
     try:
+        emp = _acting_employee()
         payment = FinanceService.record_payment(
             invoice_id=invoice_id,
             amount_paisa=amount_paisa,
             method=method,
             reference_code=reference,
-            employee_id=emp_id,
+            employee_id=emp.id,
             actor_user_id=current_user.id,
         )
-        flash(f"Payment of {payment.amount_paisa // 100} PKR recorded successfully.", "success")
+        flash(f"Payment of {paisa_to_pkr(payment.amount_paisa)} recorded successfully.", "success")
     except Exception as e:
-        db.session.rollback()
-        flash(f"Payment Error: {str(e)}", "danger")
+        flash_route_error(log, "record payment", e)
 
     return redirect(url_for("finance.invoice_detail", invoice_id=invoice_id))
+
+
+def _visible_refunds_query():
+    q = (
+        Refund.query.filter(Refund.is_deleted == False)
+        .join(Payment, Refund.payment_id == Payment.id)
+        .join(Invoice, Payment.invoice_id == Invoice.id)
+        .join(Shipment, Invoice.shipment_id == Shipment.id)
+    )
+    return scope_by_branch(q, Shipment.origin_branch_id, Shipment.destination_branch_id)
+
+
+@finance_bp.route("/refunds", methods=["GET"])
+@login_required
+@roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "BRANCH_MANAGER")
+def refunds():
+    tab = (request.args.get("tab") or "pending").strip().lower()
+    if tab not in ("pending", "processed", "rejected", "all"):
+        tab = "pending"
+
+    base_q = _visible_refunds_query()
+    counts = {
+        "pending": base_q.filter(Refund.refund_status == "PENDING").count(),
+        "processed": base_q.filter(Refund.refund_status == "PROCESSED").count(),
+        "rejected": base_q.filter(Refund.refund_status == "REJECTED").count(),
+        "all": base_q.count(),
+    }
+
+    if tab == "pending":
+        q = base_q.filter(Refund.refund_status == "PENDING")
+    elif tab == "processed":
+        q = base_q.filter(Refund.refund_status == "PROCESSED")
+    elif tab == "rejected":
+        q = base_q.filter(Refund.refund_status == "REJECTED")
+    else:
+        q = base_q
+
+    refund_list = q.order_by(Refund.requested_at.desc(), Refund.id.desc()).all()
+    return render_template(
+        "finance/refunds.html",
+        refunds=refund_list,
+        tab=tab,
+        counts=counts,
+        reason_labels=REASON_LABEL_MAP,
+        auto_limit_paisa=get_refund_auto_limit_paisa(),
+    )
 
 
 @finance_bp.route("/refunds", methods=["POST"])
@@ -111,27 +404,113 @@ def process_refund():
     try:
         payment_id = int(request.form.get("payment_id", 0))
         invoice_id = int(request.form.get("invoice_id", 0))
-        amount_paisa = int(request.form.get("amount_paisa", 0))
     except (ValueError, TypeError):
         flash("Invalid refund request parameters.", "danger")
         return redirect(url_for("finance.invoices"))
 
+    payment_obj = Payment.query.filter_by(id=payment_id, is_deleted=False).first()
+    if payment_obj and payment_obj.invoice and payment_obj.invoice.shipment:
+        if not is_super():
+            require_any_branch(
+                payment_obj.invoice.shipment.origin_branch_id,
+                payment_obj.invoice.shipment.destination_branch_id,
+            )
+
+    amount_paisa = pkr_to_paisa(request.form.get("amount_pkr"))
+    reason_code = (request.form.get("reason_code") or "").strip().upper()
     reason = request.form.get("reason", "").strip()
-    emp_id = current_user.employee.id if hasattr(current_user, "employee") and current_user.employee else None
+    method = (request.form.get("method") or "").strip().upper()
+    reference_code = (request.form.get("reference_code") or "").strip() or None
+
     try:
-        FinanceService.process_refund(
+        requester = _acting_employee()
+        refund = FinanceService.request_refund(
             payment_id=payment_id,
             amount_paisa=amount_paisa,
+            reason_code=reason_code,
             reason=reason,
-            authorized_by_employee_id=emp_id,
+            method=method,
+            reference_code=reference_code,
+            requester=requester,
             actor_user_id=current_user.id,
+            is_super=is_super(),
         )
-        flash("Refund processed and credited.", "info")
+        if refund.refund_status == "PROCESSED":
+            flash(f"Refund of {paisa_to_pkr(refund.amount_paisa)} processed successfully.", "success")
+        else:
+            flash("Refund submitted for manager approval.", "info")
     except Exception as e:
-        db.session.rollback()
-        flash(f"Refund Error: {str(e)}", "danger")
+        flash_route_error(log, "refund request", e)
 
-    return redirect(url_for("finance.invoice_detail", invoice_id=invoice_id) if invoice_id else url_for("finance.invoices"))
+    return redirect(url_for("finance.invoice_detail", invoice_id=invoice_id) if invoice_id else url_for("finance.refunds"))
+
+
+@finance_bp.route("/refunds/<int:refund_id>/approve", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER")
+def approve_refund(refund_id):
+    refund = _visible_refunds_query().filter(Refund.id == refund_id).first_or_404()
+    if not is_super():
+        require_any_branch(
+            refund.payment.invoice.shipment.origin_branch_id,
+            refund.payment.invoice.shipment.destination_branch_id,
+        )
+    note = request.form.get("decision_note", "")
+    try:
+        approver = _acting_employee()
+        FinanceService.decide_refund(
+            refund_id=refund.id,
+            approver=approver,
+            approve=True,
+            note=note,
+            actor_user_id=current_user.id,
+            is_super=is_super(),
+        )
+        flash(f"Refund #{refund.id} approved and processed.", "success")
+    except Exception as e:
+        flash_route_error(log, "approve refund", e)
+    return redirect(url_for("finance.refunds", tab="pending"))
+
+
+@finance_bp.route("/refunds/<int:refund_id>/reject", methods=["POST"])
+@login_required
+@roles_required("SUPER_ADMIN", "BRANCH_MANAGER")
+def reject_refund(refund_id):
+    refund = _visible_refunds_query().filter(Refund.id == refund_id).first_or_404()
+    if not is_super():
+        require_any_branch(
+            refund.payment.invoice.shipment.origin_branch_id,
+            refund.payment.invoice.shipment.destination_branch_id,
+        )
+    note = request.form.get("decision_note", "")
+    try:
+        approver = _acting_employee()
+        FinanceService.decide_refund(
+            refund_id=refund.id,
+            approver=approver,
+            approve=False,
+            note=note,
+            actor_user_id=current_user.id,
+            is_super=is_super(),
+        )
+        flash(f"Refund #{refund.id} rejected.", "warning")
+    except Exception as e:
+        flash_route_error(log, "reject refund", e)
+    return redirect(url_for("finance.refunds", tab="pending"))
+
+
+@finance_bp.route("/refunds/<int:refund_id>/voucher", methods=["GET"])
+@login_required
+@roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "BRANCH_MANAGER")
+def refund_voucher(refund_id):
+    refund = _visible_refunds_query().filter(Refund.id == refund_id).first_or_404()
+    return render_template(
+        "finance/refund_voucher.html",
+        refund=refund,
+        reason_labels=REASON_LABEL_MAP,
+        company=_company(),
+        now_str=datetime.utcnow().strftime("%d %b %Y %H:%M"),
+    )
 
 
 @finance_bp.route("/cod", methods=["GET"])
@@ -174,8 +553,7 @@ def remit_cod():
         )
         flash("COD funds remitted to merchant account.", "success")
     except Exception as e:
-        db.session.rollback()
-        flash(f"COD Remittance Error: {str(e)}", "danger")
+        flash_route_error(log, "remit COD", e)
 
     return redirect(url_for("finance.cod_summary"))
 
@@ -276,13 +654,8 @@ def approve_handover(handover_id):
             actor_user_id=current_user.id,
         )
         flash(f"Deposit {h.handover_number} approved and collections marked HANDED OVER.", "success")
-    except PermissionError as e:
-        db.session.rollback()
-        flash(str(e), "danger")
-        abort(403)
-    except ValueError as e:
-        db.session.rollback()
-        flash(str(e), "danger")
+    except Exception as e:
+        flash_route_error(log, "approve COD deposit", e)
     return redirect(url_for("finance.handover_detail", handover_id=h.id))
 
 
@@ -305,13 +678,8 @@ def reject_handover(handover_id):
             actor_user_id=current_user.id,
         )
         flash(f"Deposit {h.handover_number} rejected and collections returned to driver.", "warning")
-    except PermissionError as e:
-        db.session.rollback()
-        flash(str(e), "danger")
-        abort(403)
-    except ValueError as e:
-        db.session.rollback()
-        flash(str(e), "danger")
+    except Exception as e:
+        flash_route_error(log, "reject COD deposit", e)
     return redirect(url_for("finance.handover_detail", handover_id=h.id))
 
 
@@ -403,9 +771,8 @@ def receive_cash():
             )
             flash(f"Cash receipt {handover.handover_number} recorded ({paisa_to_pkr(handover.total_paisa)}).", "success")
             return redirect(url_for("finance.handover_slip", handover_id=handover.id))
-        except (ValueError, PermissionError, TypeError) as e:
-            db.session.rollback()
-            flash(str(e), "danger")
+        except Exception as e:
+            flash_route_error(log, "receive COD cash", e)
             collections = (
                 CodCollection.query.filter_by(
                     collected_by_driver_id=form.driver_id.data, collection_status="COLLECTED", is_deleted=False

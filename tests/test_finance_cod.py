@@ -7,9 +7,15 @@ def test_invoice_payment_settlement(app):
     """Verify posting payment settles invoice balance."""
     with app.app_context():
         emp = Employee.query.first()
-        invoice = Invoice.query.filter_by(invoice_status="ISSUED").first()
+        invoice = next(
+            (i for i in Invoice.query.filter_by(invoice_status="ISSUED", is_deleted=False).all() if i.total_refunded_paisa == 0 and i.amount_due_paisa > 0),
+            None,
+        )
         if not invoice:
-            invoice = Invoice.query.first()
+            invoice = next(
+                (i for i in Invoice.query.filter_by(is_deleted=False).all() if i.total_refunded_paisa == 0),
+                Invoice.query.first(),
+            )
             invoice.invoice_status = "ISSUED"
 
         due = invoice.amount_due_paisa
@@ -38,12 +44,16 @@ def test_refund_cannot_exceed_payment_amount(app):
 
         # Attempt to refund double the payment
         with pytest.raises(ValueError):
-            FinanceService.process_refund(
+            FinanceService.request_refund(
                 payment_id=payment.id,
                 amount_paisa=payment.amount_paisa * 2,
+                reason_code="OVERCHARGE",
                 reason="Unauthorized excess claim",
-                authorized_by_employee_id=emp.id,
+                method="CASH",
+                reference_code=None,
+                requester=emp,
                 actor_user_id=1,
+                is_super=True,
             )
 
 def test_cod_collection_and_remittance(app):

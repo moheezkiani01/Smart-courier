@@ -1,12 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Invoices & Billing{% endblock %}
+{% block title %}Invoices &amp; Billing{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
     <div>
         <h2 class="h3 mb-0">Billing Invoices</h2>
         <p class="text-muted mb-0">Customer freight invoices, fee settlements, payment postings, and refund audits.</p>
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex gap-2 flex-wrap">
+        {% if caps.can_view_refunds %}
+        <a href="{{ url_for('finance.refunds') }}" class="btn btn-outline-danger"><i class="bi bi-arrow-counterclockwise me-1"></i>Refunds</a>
+        {% endif %}
         {% if caps.is_staff %}
         <a href="{{ url_for('finance.invoice_aging') }}" class="btn btn-outline-primary"><i class="bi bi-hourglass-split me-1"></i>Invoice Aging</a>
         {% endif %}
@@ -17,23 +20,44 @@
 </div>
 
 <!-- Filters Bar -->
-<div class="card shadow-sm border-0 mb-4">
+<div class="card shadow-sm border-0 mb-3">
     <div class="card-body p-3">
-        <form class="row g-2 align-items-center" method="GET">
-            <div class="col-md-5">
-                <input type="text" name="q" class="form-control" placeholder="Search by invoice number..." value="{{ q }}">
+        <form class="row g-2 align-items-end" method="GET">
+            <div class="col-md-3">
+                <label class="form-label small text-muted mb-1">Search</label>
+                <input type="text" name="q" class="form-control" placeholder="Invoice #, customer, tracking..." value="{{ q }}">
             </div>
-            <div class="col-md-4">
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1">Status</label>
                 <select name="status" class="form-select">
-                    <option value="">All Invoices</option>
-                    {% for st in ["DRAFT", "ISSUED", "PAID", "CANCELLED", "OVERDUE"] %}
-                        <option value="{{ st }}" {% if current_status == st %}selected{% endif %}>{{ st }}</option>
+                    <option value="">All Statuses</option>
+                    {% for st, label in [("ISSUED", "Issued"), ("PAID", "Paid"), ("PARTIALLY_REFUNDED", "Partially Refunded"), ("REFUNDED", "Refunded"), ("CANCELLED", "Cancelled"), ("OVERDUE", "Overdue")] %}
+                        <option value="{{ st }}" {% if current_status == st %}selected{% endif %}>{{ label }}</option>
                     {% endfor %}
                 </select>
             </div>
-            <div class="col-md-3 d-flex gap-2">
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1">From Date</label>
+                <input type="date" name="date_from" class="form-control" value="{{ date_from }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1">To Date</label>
+                <input type="date" name="date_to" class="form-control" value="{{ date_to }}">
+            </div>
+            {% if branches %}
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1">Branch</label>
+                <select name="branch_id" class="form-select">
+                    <option value="">All Branches</option>
+                    {% for b in branches %}
+                        <option value="{{ b.id }}" {% if branch_id == b.id %}selected{% endif %}>{{ b.city }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% endif %}
+            <div class="col-md-{{ '1' if branches else '3' }} d-flex gap-2">
                 <button type="submit" class="btn btn-outline-primary w-100"><i class="bi bi-filter me-1"></i>Filter</button>
-                {% if q or current_status %}
+                {% if q or current_status or date_from or date_to or branch_id %}
                     <a href="{{ url_for('finance.invoices') }}" class="btn btn-outline-secondary">Reset</a>
                 {% endif %}
             </div>
@@ -41,46 +65,108 @@
     </div>
 </div>
 
-<div class="card shadow-sm border-0">
-    <div class="card-body p-0">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th>Invoice #</th>
-                        <th>Customer</th>
-                        <th>Consignment</th>
-                        <th>Total Amount</th>
-                        <th>Settled</th>
-                        <th>Due</th>
-                        <th>Status</th>
-                        <th class="text-end">View</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for inv in invoices %}
-                    <tr>
-                        <td class="fw-bold"><a href="{{ url_for('finance.invoice_detail', invoice_id=inv.id) }}">{{ inv.invoice_number }}</a></td>
-                        <td>{{ inv.customer.full_name }}</td>
-                        <td><a href="{{ url_for('shipments.show', shipment_id=inv.shipment.id) }}">{{ inv.shipment.tracking_number }}</a></td>
-                        <td class="fw-bold">{{ paisa_to_pkr(inv.total_paisa) }}</td>
-                        <td class="text-success">{{ paisa_to_pkr(inv.total_paid_paisa) }}</td>
-                        <td class="text-danger fw-semibold">{{ paisa_to_pkr(inv.amount_due_paisa) }}</td>
-                        <td>
-                            <span class="badge bg-{{ 'success' if inv.invoice_status == 'PAID' else 'warning text-dark' }}">{{ inv.invoice_status }}</span>
-                        </td>
-                        <td class="text-end">
-                            <a href="{{ url_for('finance.invoice_detail', invoice_id=inv.id) }}" class="btn btn-sm btn-outline-primary"><i class="bi bi-eye"></i></a>
-                        </td>
-                    </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="8" class="text-center py-4 text-muted">No invoices found.</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+<!-- Filtered Summary Strip -->
+<div class="kpi-grid mb-3">
+    <div class="kpi"><div class="kpi-top"><span class="kpi-label">Matching Invoices</span></div><div class="kpi-val">{{ summary.count }}</div></div>
+    <div class="kpi"><div class="kpi-top"><span class="kpi-label">Total Billed</span></div><div class="kpi-val">{{ paisa_to_pkr(summary.total_paisa) }}</div></div>
+    <div class="kpi ok"><div class="kpi-top"><span class="kpi-label">Received</span></div><div class="kpi-val">{{ paisa_to_pkr(summary.received_paisa) }}</div><div class="kpi-hint">Refunded: {{ paisa_to_pkr(summary.refunded_paisa) }}</div></div>
+    <div class="kpi bad"><div class="kpi-top"><span class="kpi-label">Balance Due</span></div><div class="kpi-val">{{ paisa_to_pkr(summary.due_paisa) }}</div></div>
+</div>
+
+<form id="bulkInvoiceForm" method="POST" action="{{ url_for('finance.invoices_print_bulk') }}" target="_blank">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="q" value="{{ q }}">
+    <input type="hidden" name="status" value="{{ current_status }}">
+    <input type="hidden" name="date_from" value="{{ date_from }}">
+    <input type="hidden" name="date_to" value="{{ date_to }}">
+    {% if branch_id %}<input type="hidden" name="branch_id" value="{{ branch_id }}">{% endif %}
+
+    {% if caps.can_bulk_print_invoices or caps.can_export_invoices %}
+    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+        <div class="d-flex gap-2 flex-wrap">
+            {% if caps.can_bulk_print_invoices %}
+            <button type="submit" class="btn btn-sm btn-outline-primary"><i class="bi bi-printer me-1"></i>Print selected</button>
+            <button type="submit" name="all_filtered" value="1" class="btn btn-sm btn-primary"><i class="bi bi-printer-fill me-1"></i>Print all {{ invoices|length }} results</button>
+            {% endif %}
+        </div>
+        <div>
+            {% if caps.can_export_invoices %}
+            <a href="{{ url_for('finance.invoices_export', q=q, status=current_status, date_from=date_from, date_to=date_to, branch_id=branch_id) }}" class="btn btn-sm btn-outline-success"><i class="bi bi-download me-1"></i>Export CSV</a>
+            {% endif %}
         </div>
     </div>
-</div>
+    {% endif %}
+
+    <div class="card shadow-sm border-0">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            {% if caps.can_bulk_print_invoices %}
+                            <th style="width:36px"><input type="checkbox" class="form-check-input" id="selectAllInvoices" aria-label="Select all invoices"></th>
+                            {% endif %}
+                            <th>Invoice #</th>
+                            <th>Customer</th>
+                            <th>Consignment</th>
+                            <th>Total Amount</th>
+                            <th>Settled</th>
+                            <th>Due</th>
+                            <th>Status</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for inv in invoices %}
+                        <tr>
+                            {% if caps.can_bulk_print_invoices %}
+                            <td><input type="checkbox" class="form-check-input inv-check" name="invoice_ids" value="{{ inv.id }}" aria-label="Select {{ inv.invoice_number }}"></td>
+                            {% endif %}
+                            <td class="fw-bold"><a href="{{ url_for('finance.invoice_detail', invoice_id=inv.id) }}">{{ inv.invoice_number }}</a></td>
+                            <td>{{ inv.customer.full_name }}</td>
+                            <td><a href="{{ url_for('shipments.show', shipment_id=inv.shipment.id) }}">{{ inv.shipment.tracking_number }}</a></td>
+                            <td class="fw-bold">{{ paisa_to_pkr(inv.total_paisa) }}</td>
+                            <td class="text-success">{{ paisa_to_pkr(inv.total_paid_paisa) }}</td>
+                            <td class="text-danger fw-semibold">{{ paisa_to_pkr(inv.amount_due_paisa) }}</td>
+                            <td>
+                                {% if inv.invoice_status == 'PAID' %}
+                                    <span class="badge bg-success">PAID</span>
+                                {% elif inv.invoice_status in ('REFUNDED', 'PARTIALLY_REFUNDED') %}
+                                    <span class="badge bg-info text-dark">{{ inv.invoice_status.replace('_', ' ') }}</span>
+                                {% elif inv.invoice_status == 'CANCELLED' %}
+                                    <span class="badge bg-secondary">CANCELLED</span>
+                                {% else %}
+                                    <span class="badge bg-warning text-dark">{{ inv.invoice_status }}</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end text-nowrap">
+                                {% if caps.can_print_invoices %}
+                                <a href="{{ url_for('finance.invoice_print', invoice_id=inv.id) }}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Print Invoice"><i class="bi bi-printer"></i></a>
+                                {% endif %}
+                                <a href="{{ url_for('finance.invoice_detail', invoice_id=inv.id) }}" class="btn btn-sm btn-outline-primary" title="View Invoice"><i class="bi bi-eye"></i></a>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="{{ 9 if caps.can_bulk_print_invoices else 8 }}" class="text-center py-4 text-muted">No invoices found.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</form>
+
+{% if caps.can_bulk_print_invoices %}
+<script>
+(function(){
+  const allCb = document.getElementById('selectAllInvoices');
+  if(!allCb) return;
+  allCb.addEventListener('change', function(){
+    document.querySelectorAll('.inv-check').forEach(function(cb){ cb.checked = allCb.checked; });
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

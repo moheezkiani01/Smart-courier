@@ -231,6 +231,13 @@
                         </a>
                     </li>
                     {% endif %}
+                    {% if caps.can_view_refunds %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('finance.refunds') }}">
+                            <i class="bi bi-arrow-counterclockwise"></i> Refunds
+                        </a>
+                    </li>
+                    {% endif %}
                     {% if caps.can_view_cod %}
                     <li class="nav-item">
                         <a class="nav-link" href="{{ url_for('finance.cod_summary') }}">

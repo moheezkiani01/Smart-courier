@@ -1,5 +1,9 @@
+import logging
 from datetime import datetime
 from flask import render_template, redirect, url_for, flash, request, abort
+from app.utils.helpers import flash_route_error
+
+log = logging.getLogger(__name__)
 from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.shipments import shipments_bp
@@ -268,8 +272,7 @@ def new():
             flash(f"Shipment booked successfully! Tracking Number: {shipment.tracking_number}", "success")
             return redirect(url_for("shipments.show", shipment_id=shipment.id))
         except Exception as e:
-            db.session.rollback()
-            flash(f"Booking Error: {str(e)}", "danger")
+            flash_route_error(log, "book shipment", e)
 
     if request.method == "GET":
         repeat_id = request.args.get("repeat", type=int)
@@ -401,8 +404,7 @@ def transition(shipment_id):
         )
         flash(f"Shipment status transitioned to {target_status}.", "success")
     except Exception as e:
-        db.session.rollback()
-        flash(f"Transition Failed: {str(e)}", "danger")
+        flash_route_error(log, "transition shipment status", e)
 
     return redirect(url_for("shipments.show", shipment_id=shipment.id))
 
@@ -450,8 +452,7 @@ def assign_pickup(shipment_id):
         )
         flash("Pickup assigned successfully.", "success")
     except Exception as e:
-        db.session.rollback()
-        flash(f"Error assigning pickup: {str(e)}", "danger")
+        flash_route_error(log, "assign pickup", e)
 
     return redirect(url_for("shipments.show", shipment_id=shipment.id))
 
@@ -620,9 +621,8 @@ def upload_photo(shipment_id):
         log_audit("UPLOAD_PARCEL_PHOTO", "Shipment", shipment.id, after={"type": photo_type, "size": len(blob)}, user_id=current_user.id)
         db.session.commit()
         flash("Parcel condition photo uploaded.", "success")
-    except ValueError as e:
-        db.session.rollback()
-        flash(str(e), "danger")
+    except Exception as e:
+        flash_route_error(log, "upload parcel photo", e)
     return redirect(url_for("shipments.show", shipment_id=shipment.id))
 
 
@@ -640,8 +640,7 @@ def otp_override(shipment_id):
     try:
         new_otp = DispatchService.override_otp_lock(shipment.id, current_user.id, reason)
         flash(f"Delivery OTP reset & unlocked. New simulated OTP: {new_otp}", "success")
-    except ValueError as e:
-        db.session.rollback()
-        flash(str(e), "danger")
+    except Exception as e:
+        flash_route_error(log, "override OTP lock", e)
     return redirect(url_for("shipments.show", shipment_id=shipment.id))
 

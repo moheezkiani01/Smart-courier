@@ -214,6 +214,12 @@ def seed_all():
             bz = BranchZone(branch_id=branches_dict[b_code].id, zone_id=zones_dict[z_code].id, pickup_enabled=True, delivery_enabled=True)
             db.session.add(bz)
 
+    # Ensure Super Admin also holds a staff profile for finance/refund authorizations
+    from app.services.init_service import ensure_staff_profile
+    admin_u = users_dict.get("admin@smartcourier.pk")
+    if admin_u:
+        ensure_staff_profile(admin_u, branch=branches_dict.get("BR-LHR-01"))
+
     # ==========================================
     # 5. EMPLOYEES & DRIVERS
     # ==========================================

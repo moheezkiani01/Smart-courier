@@ -29,6 +29,14 @@
 </div>
 
 <div class="row g-4 mb-4">
+    {% if shipment.shipment_status == 'CANCELLED' and shipment.invoice and shipment.invoice.total_received_paisa > 0 and shipment.invoice.total_paid_paisa > 0 and caps.can_process_refunds %}
+    <div class="col-12">
+        <div class="alert alert-warning d-flex justify-content-between align-items-center mb-0">
+            <div><i class="bi bi-exclamation-triangle-fill me-2"></i><strong>This shipment was paid.</strong> Create a refund to return the collected payment to the customer.</div>
+            <a href="{{ url_for('finance.invoice_detail', invoice_id=shipment.invoice.id, refund_reason='CANCELLED_SHIPMENT') }}" class="btn btn-sm btn-danger">Create a refund</a>
+        </div>
+    </div>
+    {% endif %}
     <!-- Sender & Recipient Address Snapshots -->
     <div class="col-md-6">
         <div class="card shadow-sm border-0 h-100">

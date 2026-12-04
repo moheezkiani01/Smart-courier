@@ -58,6 +58,14 @@ Later: Finance remits HANDED_OVER collections to merchant         ──►  REM
 
 ---
 
+## Refund Approval & Scoped Invoice Printing
+
+- **Refund Workflow (`refunds`):** Finance Officers enter refunds in **PKR** with a structured reason code (`CANCELLED_SHIPMENT`, `DAMAGED_LOST`, `OVERCHARGE`, `DUPLICATE_PAYMENT`, `PAYMENT_REVERSAL`, `OTHER`), details, and return method (`CASH` / `BANK_TRANSFER`). Refunds up to the configured `refund_auto_limit_pkr` (default Rs. 2,000) or submitted by Super Admin process immediately; higher amounts wait in `PENDING` for a Branch Manager or Super Admin (segregation of duties blocks self-approval). Standard refunds keep balance due at Rs. 0 (`REFUNDED` / `PARTIALLY_REFUNDED`), while `PAYMENT_REVERSAL` reopens the balance.
+- **Invoice Printing & CSV Export:** `/finance/invoices` supports search, status (including computed `OVERDUE`), date range, and Super Admin branch filtering, plus A4 single/bulk invoice printing (`/finance/invoices/<id>/print`, `/finance/invoices/print`), UTF-8 BOM CSV export (`/finance/invoices/export.csv` with formula-injection protection), and printable customer statements (`/finance/customers/<id>/statement`).
+- **Admin Staff Profiles:** Super Admin accounts receive an Employee profile automatically via `ensure_staff_profile()` (`flask ensure-admin-profiles`).
+
+---
+
 ## Production Cloud Deployment (Render & Persistent PostgreSQL)
 
 The system is configured for cloud deployment on **Render's Free Web Service** backed by **persistent external PostgreSQL** (such as Supabase Free Postgres):

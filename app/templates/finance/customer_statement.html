@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Customer Statement — {{ customer.full_name }}</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  *{box-sizing:border-box} body{font:13px/1.45 "Segoe UI",Arial,sans-serif;color:#111827;margin:0;background:#eef1f6}
+  .toolbar{position:sticky;top:0;background:#0b2450;color:#fff;padding:10px 16px;display:flex;justify-content:space-between;align-items:center}
+  .toolbar button{background:#ffb020;border:0;border-radius:6px;padding:8px 16px;font-weight:700;cursor:pointer}
+  .page{background:#fff;width:210mm;min-height:277mm;margin:14px auto;padding:14mm;box-shadow:0 2px 10px rgba(0,0,0,.12)}
+  .hd{display:flex;justify-content:space-between;border-bottom:2px solid #0b2450;padding-bottom:10px;margin-bottom:14px}
+  .hd h1{font-size:20px;margin:0;color:#0b2450}
+  table{width:100%;border-collapse:collapse;margin-top:12px}
+  th{background:#f3f5fa;text-align:left;font-size:11px;text-transform:uppercase;padding:7px;border-bottom:1px solid #d9dfeb}
+  td{padding:7px;border-bottom:1px solid #eef0f5} .r{text-align:right}
+  tfoot th{background:#f9fafb;border-top:2px solid #0b2450}
+  @media print{ body{background:#fff} .toolbar{display:none} .page{box-shadow:none;margin:0;width:auto} }
+</style></head><body>
+<div class="toolbar">
+  <span>Statement for {{ customer.full_name }} ({{ invoices|length }} invoice{{ 's' if invoices|length != 1 }})</span>
+  <button onclick="window.print()">Print / Save as PDF</button>
+</div>
+<section class="page">
+  <div class="hd">
+    <div><h1>{{ company.name }}</h1><small>{{ company.address }}{% if company.phone %} · {{ company.phone }}{% endif %}</small></div>
+    <div style="text-align:right"><h1>CUSTOMER STATEMENT</h1><small>{{ customer.full_name }}<br>{% if date_from or date_to %}Period: {{ date_from or 'Start' }} to {{ date_to or 'Today' }}{% else %}All Dates{% endif %}<br>Generated {{ now_str }}</small></div>
+  </div>
+  <table>
+    <thead><tr><th>Issued</th><th>Invoice #</th><th>Tracking</th><th>Status</th><th class="r">Billed</th><th class="r">Received</th><th class="r">Refunded</th><th class="r">Balance Due</th></tr></thead>
+    <tbody>
+      {% for inv in invoices %}
+      <tr>
+        <td>{{ inv.issued_at.strftime('%Y-%m-%d') }}</td>
+        <td>{{ inv.invoice_number }}</td>
+        <td>{{ inv.shipment.tracking_number }}</td>
+        <td>{{ inv.invoice_status }}</td>
+        <td class="r">{{ paisa_to_pkr(inv.total_paisa) }}</td>
+        <td class="r">{{ paisa_to_pkr(inv.total_received_paisa) }}</td>
+        <td class="r">{{ paisa_to_pkr(inv.total_refunded_paisa) }}</td>
+        <td class="r">{{ paisa_to_pkr(inv.amount_due_paisa) }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" style="text-align:center;color:#6b7280">No invoices in this period.</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <th colspan="4">Closing Summary</th>
+        <th class="r">{{ paisa_to_pkr(totals.billed) }}</th>
+        <th class="r">{{ paisa_to_pkr(totals.received) }}</th>
+        <th class="r">{{ paisa_to_pkr(totals.refunded) }}</th>
+        <th class="r">{{ paisa_to_pkr(totals.closing_due) }}</th>
+      </tr>
+    </tfoot>
+  </table>
+</section>
+</body></html>

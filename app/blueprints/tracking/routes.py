@@ -1,3 +1,4 @@
+import re
 from flask import render_template, request, redirect, url_for, flash, session
 from flask_login import current_user
 from app.extensions import db
@@ -8,13 +9,21 @@ from app.models.support import Notification
 from app.services.shipment_service import ShipmentService
 from app.services.audit_service import log_audit
 
+_CODE_RE = re.compile(r"^[A-Z0-9_-]{6,30}$")
+
 
 @tracking_bp.route("/search", methods=["GET"])
 def search():
-    code = request.args.get("tracking_number", "").strip().upper()
-    if not code:
-        flash("Please enter a valid tracking number.", "warning")
-        return redirect(url_for("main.index"))
+    raw = request.args.get("tracking_number")
+    if raw is None:
+        return render_template("tracking/search.html", error=None, value="")
+    code = "".join(raw.split()).upper()
+    if not _CODE_RE.match(code):
+        return render_template(
+            "tracking/search.html",
+            error="Enter the tracking number exactly as printed on your receipt, for example SC26123E074E.",
+            value=raw.strip()[:40],
+        )
     return redirect(url_for("tracking.view", tracking_number=code))
 
 

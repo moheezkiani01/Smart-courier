@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, date
 from flask import render_template, redirect, url_for, flash, request, abort
 from flask_login import login_required, current_user
@@ -12,7 +13,9 @@ from app.services.dispatch_service import DispatchService
 from app.models.finance import CodCollection, CodHandover
 from app.services.finance_service import FinanceService
 from app.services.cod_handover_service import CodHandoverService, branch_finance_officers
-from app.utils.helpers import paisa_to_pkr
+from app.utils.helpers import paisa_to_pkr, flash_route_error
+
+log = logging.getLogger(__name__)
 
 @drivers_bp.route("/my-runs", methods=["GET"])
 @login_required
@@ -124,8 +127,7 @@ def record_attempt():
             )
             flash(f"COD cash {paisa_to_pkr(cod_to_collect)} recorded. Submit it to Finance from 'Cash in Hand'.", "info")
     except Exception as e:
-        db.session.rollback()
-        flash(f"Error recording attempt: {str(e)}", "danger")
+        flash_route_error(log, "record delivery attempt", e)
 
     return redirect(url_for("drivers.my_runs"))
 
@@ -206,8 +208,7 @@ def record_proof():
             db.session.commit()
         flash("Delivery proof confirmed and shipment marked DELIVERED!", "success")
     except Exception as e:
-        db.session.rollback()
-        flash(f"Error recording delivery proof: {str(e)}", "danger")
+        flash_route_error(log, "record delivery proof", e)
 
     return redirect(url_for("drivers.my_runs"))
 
@@ -325,9 +326,8 @@ def pay_online():
                 officer_name = handover.pay_to.user.full_name if handover.pay_to and handover.pay_to.user else "Finance"
                 flash(f"Deposit {handover.handover_number} sent to {officer_name} for approval.", "success")
                 return redirect(url_for("drivers.handover_detail", handover_id=handover.id))
-            except (ValueError, PermissionError) as e:
-                db.session.rollback()
-                flash(str(e), "danger")
+            except Exception as e:
+                flash_route_error(log, "submit online COD handover", e)
         elif not officers:
             flash("No active Finance Officer is assigned to your branch.", "danger")
 
@@ -366,7 +366,6 @@ def cancel_handover(handover_id):
     try:
         CodHandoverService.cancel(handover_id=handover.id, driver=target_driver, actor_user_id=current_user.id)
         flash("Pending deposit cancelled and collections returned to Cash in Hand.", "info")
-    except ValueError as e:
-        db.session.rollback()
-        flash(str(e), "danger")
+    except Exception as e:
+        flash_route_error(log, "cancel COD handover", e)
     return redirect(url_for("drivers.cash"))

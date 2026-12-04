@@ -117,6 +117,7 @@ def seed_pakistani_pack() -> dict:
         ("default_currency", '"PKR"', "Primary billing currency across Pakistan branches"),
         ("support_phone", '"042-111-222-333"', "Central customer support helpline"),
         ("company_name", '"Smart Courier Pakistan"', "Display organization name"),
+        ("refund_auto_limit_pkr", "2000", "Finance Officer auto-approve refund limit in PKR"),
     ]:
         if not AppSetting.query.filter_by(setting_key=skey).first():
             db.session.add(
@@ -240,7 +241,12 @@ def seed_pakistani_pack() -> dict:
             "pay_method": "BANK_TRANSFER",
             "pay_ref": "HBL-PK-9001",
             "remit_ref": "HBL-TRF-77821",
-            "refund": 10000,
+            "refund": 54000,
+            "refund_code": "CANCELLED_SHIPMENT",
+            "refund_reason": "Cancelled shipment fee refund (Ahmed Raza Traders)",
+            "refund_method": "BANK_TRANSFER",
+            "refund_ref": "HBL-RF-2026-0007",
+            "refund_status": "PROCESSED",
             "receiver": "Ayesha Siddiqui (CNIC 35202-1234567-1)",
             "fail_reason": "Customer ghar par mojood nahi tha",
             "rating": 5,
@@ -262,7 +268,12 @@ def seed_pakistani_pack() -> dict:
             "pay_method": "SIMULATED_ONLINE",
             "pay_ref": "ONL-PK-9002",
             "remit_ref": "UBL-TRF-88210",
-            "refund": 5000,
+            "refund": 25000,
+            "refund_code": "DAMAGED_LOST",
+            "refund_reason": "Dinner set arrived cracked",
+            "refund_method": "CASH",
+            "refund_ref": None,
+            "refund_status": "PROCESSED",
             "receiver": "Hassan Raza (F-7 Markaz)",
             "fail_reason": None,
             "rating": 4,
@@ -558,18 +569,27 @@ def seed_pakistani_pack() -> dict:
             db.session.flush()
             inv.invoice_status = "PAID"
             if sp["refund"] and emp:
+                from app.services.finance_service import sync_invoice_status
+                r_stat = sp.get("refund_status", "PROCESSED")
                 db.session.add(
                     Refund(
                         payment_id=pay.id,
-                        authorized_by_employee_id=emp.id,
+                        requested_by_employee_id=emp.id,
+                        authorized_by_employee_id=emp.id if r_stat != "PENDING" else None,
                         amount_paisa=min(sp["refund"], pay.amount_paisa),
-                        reason="Partial damage adjustment (PK sample)",
-                        refund_status="PROCESSED",
+                        reason_code=sp.get("refund_code", "DAMAGED_LOST"),
+                        reason=sp.get("refund_reason", "Partial damage adjustment (PK sample)"),
+                        method=sp.get("refund_method", "CASH"),
+                        reference_code=sp.get("refund_ref"),
+                        refund_status=r_stat,
+                        decision_note=sp.get("refund_note"),
                         requested_at=datetime.utcnow() - timedelta(hours=1),
-                        processed_at=datetime.utcnow(),
+                        processed_at=datetime.utcnow() if r_stat != "PENDING" else None,
                         created_by=actor_id,
                     )
                 )
+                db.session.flush()
+                sync_invoice_status(inv, actor_id)
 
         # Ensure ShipmentDiscount row if discount applied
         if sp["discount"] and not ShipmentDiscount.query.filter_by(shipment_id=sh.id).first():
@@ -825,6 +845,92 @@ def seed_pakistani_pack() -> dict:
                 )
                 db.session.add(ho4)
                 db.session.flush()
+
+    # 7. Seed additional Pending & Rejected Refund scenarios (>= 4 total refunds across statuses)
+    if lhr_b and fin_saima:
+        z_lhr = zones.get("ZONE-LHR") or default_zone
+        mgr_lhr = Employee.query.filter_by(employee_no="EMP-1001").first() or fin_saima
+        extra_refund_specs = [
+            (
+                "PK-TRK-RF-0001",
+                "PK-CUST-ISB-01",
+                5000,
+                320000,
+                "OVERCHARGE",
+                "Charged for 5 kg, parcel was 2 kg",
+                "BANK_TRANSFER",
+                None,
+                "PENDING",
+                None,
+            ),
+            (
+                "PK-TRK-RF-0002",
+                "PK-CUST-LHR-01",
+                2000,
+                115000,
+                "PAYMENT_REVERSAL",
+                "Cheque returned by bank",
+                None,
+                None,
+                "REJECTED",
+                "Cheque cleared on re-check",
+            ),
+        ]
+        for rtrk, ccode, wgrams, ramt, rcode, rdesc, rmethod, rref, rstat, dnote in extra_refund_specs:
+            sh_r = Shipment.query.filter_by(tracking_number=rtrk).first()
+            cust_r = Customer.query.filter_by(customer_code=ccode).first() or cust_default
+            if not sh_r and z_lhr and cust_r:
+                sh_r = ShipmentService.book_shipment(
+                    customer_id=cust_r.id,
+                    origin_branch_id=lhr_b.id,
+                    destination_branch_id=lhr_b.id,
+                    service_type_id=svc_default.id,
+                    parcel_category_id=cat_default.id,
+                    packaging_type_id=pkg_default.id,
+                    sender_data={"name": cust_r.full_name, "phone": cust_r.phone, "zone_id": z_lhr.id, "line1": "Gulberg III", "city": "Lahore"},
+                    recipient_data={"name": "Fahad Mehmood", "phone": "0301-1234567", "zone_id": z_lhr.id, "line1": "Model Town", "city": "Lahore"},
+                    items_data=[{"description": "Bulk Commercial Parcel", "quantity": 1, "weight_grams": wgrams, "declared_value_paisa": ramt}],
+                    actor_user_id=actor_id,
+                    declared_value_paisa=ramt,
+                    cod_due_paisa=0,
+                )
+                sh_r.tracking_number = rtrk
+                db.session.flush()
+            if sh_r and sh_r.invoice:
+                inv_r = sh_r.invoice
+                pay_r = Payment.query.filter_by(invoice_id=inv_r.id).first()
+                if not pay_r:
+                    pay_r = Payment(
+                        invoice_id=inv_r.id,
+                        received_by_employee_id=fin_saima.id,
+                        amount_paisa=max(inv_r.total_paisa, ramt),
+                        method="BANK_TRANSFER",
+                        reference_code=f"IBFT-{rtrk}",
+                        paid_at=datetime.utcnow() - timedelta(hours=5),
+                        payment_status="SETTLED",
+                        created_by=actor_id,
+                    )
+                    db.session.add(pay_r)
+                    db.session.flush()
+                    inv_r.invoice_status = "PAID"
+                if not Refund.query.filter_by(payment_id=pay_r.id, is_deleted=False).first():
+                    db.session.add(
+                        Refund(
+                            payment_id=pay_r.id,
+                            requested_by_employee_id=fin_saima.id,
+                            authorized_by_employee_id=(mgr_lhr.id if rstat != "PENDING" else None),
+                            amount_paisa=min(ramt, pay_r.amount_paisa),
+                            reason_code=rcode,
+                            reason=rdesc,
+                            method=rmethod,
+                            reference_code=rref,
+                            refund_status=rstat,
+                            decision_note=dnote,
+                            requested_at=datetime.utcnow() - timedelta(hours=3),
+                            processed_at=(datetime.utcnow() - timedelta(hours=1) if rstat != "PENDING" else None),
+                            created_by=actor_id,
+                        )
+                    )
 
     db.session.commit()
     return stats

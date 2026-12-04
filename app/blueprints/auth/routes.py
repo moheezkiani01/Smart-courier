@@ -1,8 +1,12 @@
 import hashlib
 import json
+import logging
 import os
 from datetime import datetime, timedelta
 from flask import render_template, redirect, url_for, flash, request, current_app
+from app.utils.helpers import flash_route_error
+
+log = logging.getLogger(__name__)
 from flask_login import login_user, logout_user, login_required, current_user
 from app.extensions import db
 from app.blueprints.auth import auth_bp
@@ -287,8 +291,7 @@ def register():
             flash(f"Welcome to Smart Courier, {user.full_name}! Your customer account is ready.", "success")
             return redirect(url_for("main.index"))
         except Exception as e:
-            db.session.rollback()
-            flash(f"Registration error: {str(e)}", "danger")
+            flash_route_error(log, "customer registration", e)
 
     return render_template("auth/register.html", form=form)
 

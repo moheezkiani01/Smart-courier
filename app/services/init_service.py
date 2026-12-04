@@ -306,6 +306,14 @@ def init_production_catalog(admin_email: str = None, admin_password: str = None,
         ))
         stats["settings_created"] += 1
 
+    if not AppSetting.query.filter_by(setting_key="refund_auto_limit_pkr").first():
+        db.session.add(AppSetting(
+            setting_key="refund_auto_limit_pkr",
+            value_json="2000",
+            description="Finance Officer auto-approve refund limit in PKR",
+        ))
+        stats["settings_created"] += 1
+
     templates_data = [
         ("SHIPMENT_DELIVERED", "IN_APP", "Parcel {tracking_number} has been delivered", "Your consignment with tracking code {tracking_number} was successfully delivered to {recipient}."),
         ("SHIPMENT_BOOKED", "IN_APP", "Parcel {tracking_number} booked successfully", "Your booking {tracking_number} has been registered and is being processed."),
@@ -349,7 +357,69 @@ def init_production_catalog(admin_email: str = None, admin_password: str = None,
             ur = UserRole(user_id=admin_user.id, role_id=admin_role.id)
             db.session.add(ur)
 
+        ensure_staff_profile(admin_user, branch=branches_dict.get("BR-LHR-01"))
         stats["admin_bootstrapped"] = True
 
     db.session.commit()
     return stats
+
+
+def ensure_staff_profile(user, branch=None):
+    """Ensure any user who can authorize money has an Employee row (Super Admin included)."""
+    from app.models.organization import Employee, EmployeeBranch
+
+    if not user:
+        return None
+    existing = Employee.query.filter_by(user_id=user.id).first()
+    if existing:
+        if existing.is_deleted:
+            existing.is_deleted = False
+            existing.status = "ACTIVE"
+        return existing
+    branch = branch or Branch.query.filter_by(is_deleted=False).order_by(Branch.id).first()
+    if not branch:
+        return None
+    emp_no = f"EMP-ADM-{user.id:04d}"
+    if Employee.query.filter_by(employee_no=emp_no).first():
+        emp_no = f"EMP-ADM-{user.id:04d}-U"
+    emp = Employee(
+        user_id=user.id,
+        primary_branch_id=branch.id,
+        employee_no=emp_no,
+        job_title="System Administrator",
+        hired_on=date.today(),
+        created_by=user.id,
+    )
+    db.session.add(emp)
+    db.session.flush()
+    db.session.add(
+        EmployeeBranch(
+            employee_id=emp.id,
+            branch_id=branch.id,
+            is_primary=True,
+            assigned_on=date.today(),
+            created_by=user.id,
+        )
+    )
+    return emp
+
+
+def ensure_admin_profiles() -> int:
+    """Create missing Employee profiles for all existing SUPER_ADMIN users."""
+    admin_role = Role.query.filter_by(code="SUPER_ADMIN", is_deleted=False).first()
+    if not admin_role:
+        return 0
+    branch = Branch.query.filter_by(is_deleted=False).order_by(Branch.id).first()
+    if not branch:
+        return 0
+    admin_links = UserRole.query.filter_by(role_id=admin_role.id, is_deleted=False).all()
+    created = 0
+    for link in admin_links:
+        u = db.session.get(User, link.user_id)
+        if not u or u.is_deleted:
+            continue
+        if not u.employee:
+            if ensure_staff_profile(u, branch=branch):
+                created += 1
+    db.session.commit()
+    return created

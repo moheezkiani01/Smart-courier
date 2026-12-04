@@ -80,11 +80,20 @@ def build_today(user, employee=None, driver=None, customer=None):
             ),
             Vehicle.branch_id,
         ).count()
+        pend_ref = scope_by_branch(
+            Refund.query.join(Refund.payment)
+            .join(Invoice, Invoice.id == Refund.payment.property.mapper.class_.invoice_id)
+            .join(Shipment, Invoice.shipment_id == Shipment.id)
+            .filter(Refund.refund_status == "PENDING", Refund.is_deleted == False),
+            Shipment.origin_branch_id,
+            Shipment.destination_branch_id,
+        ).count()
         items += [
             _item("Late parcels", late, "shipments.index", "bad" if late else "ok", status="LATE"),
             _item("Pickups unassigned", unassigned_pickups, "dispatch.routes", "warn" if unassigned_pickups else "ok"),
             _item("Failed deliveries", failed, "shipments.index", "warn" if failed else "ok", status="DELIVERY_FAILED"),
             _item("COD deposits pending", pending_ho, "finance.handovers", "warn" if pending_ho else "ok", tab="pending"),
+            _item("Pending refunds", pend_ref, "finance.refunds", "warn" if pend_ref else "ok", tab="pending"),
             _item("Vehicles due service (7d)", due_vehicles, "dispatch.vehicles", "warn" if due_vehicles else "ok"),
         ]
 
@@ -119,8 +128,8 @@ def build_today(user, employee=None, driver=None, customer=None):
         items += [
             _item("Deposits awaiting my approval", mine, "finance.handovers", "warn" if mine else "ok", tab="pending"),
             _item("COD ready to remit", ready_remit, "finance.cod_summary", "warn" if ready_remit else "ok"),
-            _item("Invoices overdue", overdue_inv, "finance.invoices", "bad" if overdue_inv else "ok", status="ISSUED"),
-            _item("Refund requests pending", pend_ref, "finance.invoices", "warn" if pend_ref else "ok"),
+            _item("Invoices overdue", overdue_inv, "finance.invoices", "bad" if overdue_inv else "ok", status="OVERDUE"),
+            _item("Pending refunds", pend_ref, "finance.refunds", "warn" if pend_ref else "ok", tab="pending"),
         ]
 
     if user.has_role("DRIVER"):

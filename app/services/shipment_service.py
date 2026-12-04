@@ -357,6 +357,13 @@ class ShipmentService:
         shipment.updated_at = datetime.utcnow()
         shipment.updated_by = actor_user_id
 
+        if target_status == "CANCELLED" and shipment.invoice:
+            inv = shipment.invoice
+            if inv.invoice_status == "ISSUED" and inv.total_received_paisa == 0:
+                inv.invoice_status = "CANCELLED"
+                inv.updated_at = datetime.utcnow()
+                inv.updated_by = actor_user_id
+
         # Write status history
         history = ShipmentStatusHistory(
             shipment_id=shipment.id,

@@ -1,5 +1,9 @@
+import logging
 from datetime import datetime, timedelta
 from flask import render_template, redirect, url_for, flash, request, abort
+from app.utils.helpers import flash_route_error
+
+log = logging.getLogger(__name__)
 from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.support import support_bp
@@ -96,8 +100,7 @@ def new_ticket():
             flash(f"Support ticket #{ticket.ticket_number} created.", "success")
             return redirect(url_for("support.ticket_detail", ticket_id=ticket.id))
         except Exception as e:
-            db.session.rollback()
-            flash(f"Error opening ticket: {str(e)}", "danger")
+            flash_route_error(log, "open support ticket", e)
 
     return render_template("support/new_ticket.html", form=form, is_customer=is_customer)
 
@@ -143,8 +146,7 @@ def ticket_detail(ticket_id):
             flash("Reply posted to ticket.", "success")
             return redirect(url_for("support.ticket_detail", ticket_id=ticket.id))
         except Exception as e:
-            db.session.rollback()
-            flash(f"Error posting reply: {str(e)}", "danger")
+            flash_route_error(log, "post ticket reply", e)
 
     # Filter internal messages for customer
     messages = [m for m in ticket.messages if not m.is_deleted]
@@ -207,8 +209,7 @@ def close_ticket(ticket_id):
         SupportService.close_ticket(ticket_id=ticket.id, actor_user_id=current_user.id)
         flash(f"Ticket #{ticket.ticket_number} resolved and closed.", "info")
     except Exception as e:
-        db.session.rollback()
-        flash(f"Error closing ticket: {str(e)}", "danger")
+        flash_route_error(log, "close support ticket", e)
     return redirect(url_for("support.ticket_detail", ticket_id=ticket.id))
 
 @support_bp.route("/notifications", methods=["GET"])

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Invoices ({{ invoices|length }})</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  *{box-sizing:border-box} body{font:13px/1.45 "Segoe UI",Arial,sans-serif;color:#111827;margin:0;background:#eef1f6}
+  .toolbar{position:sticky;top:0;background:#0b2450;color:#fff;padding:10px 16px;display:flex;justify-content:space-between;align-items:center}
+  .toolbar button{background:#ffb020;border:0;border-radius:6px;padding:8px 16px;font-weight:700;cursor:pointer}
+  .inv{background:#fff;width:210mm;min-height:277mm;margin:14px auto;padding:14mm;box-shadow:0 2px 10px rgba(0,0,0,.12);page-break-after:always;position:relative}
+  .inv:last-child{page-break-after:auto}
+  .hd{display:flex;justify-content:space-between;border-bottom:2px solid #0b2450;padding-bottom:10px;margin-bottom:14px}
+  .hd h1{font-size:22px;margin:0;color:#0b2450} .hd small{color:#6b7280}
+  .meta{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+  .meta h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#6b7280}
+  table{width:100%;border-collapse:collapse;margin-top:6px}
+  th{background:#f3f5fa;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:7px;border-bottom:1px solid #d9dfeb}
+  td{padding:7px;border-bottom:1px solid #eef0f5} .r{text-align:right}
+  .tot td{border:0;padding:3px 7px} .tot .grand td{font-weight:700;font-size:15px;border-top:2px solid #0b2450;padding-top:8px}
+  .stamp{position:absolute;top:46mm;right:16mm;border:3px solid;padding:4px 14px;font-weight:800;letter-spacing:.14em;transform:rotate(-8deg);opacity:.75}
+  .stamp.paid{color:#15803d;border-color:#15803d}.stamp.due{color:#b91c1c;border-color:#b91c1c}.stamp.ref{color:#b45309;border-color:#b45309}
+  .ft{position:absolute;left:14mm;right:14mm;bottom:12mm;border-top:1px solid #d9dfeb;padding-top:8px;color:#6b7280;font-size:11px;display:flex;justify-content:space-between}
+  @media print{ body{background:#fff} .toolbar{display:none} .inv{box-shadow:none;margin:0;width:auto;min-height:auto;padding:0} }
+</style></head><body>
+<div class="toolbar"><span>{{ invoices|length }} invoice{{ 's' if invoices|length != 1 }} ready to print</span>
+  <button onclick="window.print()">Print / Save as PDF</button></div>
+
+{% for inv in invoices %}
+{% set s = inv.shipment %}
+<section class="inv">
+  <div class="hd">
+    <div><h1>{{ company.name }}</h1><small>{{ company.address }}{% if company.phone %} · {{ company.phone }}{% endif %}{% if company.ntn %} · NTN {{ company.ntn }}{% endif %}</small></div>
+    <div style="text-align:right"><h1>INVOICE</h1><small>No. <strong>{{ inv.invoice_number }}</strong><br>Issued {{ inv.issued_at.strftime('%d %b %Y') }}<br>Due {{ inv.due_at.strftime('%d %b %Y') }}</small></div>
+  </div>
+
+  {% if inv.invoice_status in ('REFUNDED','PARTIALLY_REFUNDED') %}<div class="stamp ref">{{ inv.invoice_status.replace('_',' ') }}</div>
+  {% elif inv.amount_due_paisa == 0 %}<div class="stamp paid">PAID</div>
+  {% else %}<div class="stamp due">PAYMENT DUE</div>{% endif %}
+
+  <div class="meta">
+    <div><h4>Billed to</h4><strong>{{ inv.customer.full_name }}</strong><br>{{ inv.customer.phone }}{% if inv.customer.email %}<br>{{ inv.customer.email }}{% endif %}</div>
+    <div><h4>Shipment</h4>Tracking <strong>{{ s.tracking_number }}</strong><br>{{ s.origin_branch.city }} → {{ s.destination_branch.city if s.destination_branch else '—' }}<br>{{ s.service_type.name }} · {{ (s.weight_grams / 1000)|round(2) }} kg</div>
+  </div>
+
+  <table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Unit price</th><th class="r">Amount</th></tr></thead><tbody>
+    {% for it in inv.items %}<tr><td>{{ it.description }}</td><td class="r">{{ it.quantity }}</td><td class="r">{{ paisa_to_pkr(it.unit_price_paisa) }}</td><td class="r">{{ paisa_to_pkr(it.line_total_paisa) }}</td></tr>{% endfor %}
+  </tbody></table>
+
+  <table class="tot" style="width:55%;margin-left:auto"><tbody>
+    <tr><td>Subtotal</td><td class="r">{{ paisa_to_pkr(inv.subtotal_paisa) }}</td></tr>
+    {% if inv.discount_paisa %}<tr><td>Discount</td><td class="r">− {{ paisa_to_pkr(inv.discount_paisa) }}</td></tr>{% endif %}
+    {% if inv.tax_paisa %}<tr><td>Tax</td><td class="r">{{ paisa_to_pkr(inv.tax_paisa) }}</td></tr>{% endif %}
+    <tr class="grand"><td>Total</td><td class="r">{{ paisa_to_pkr(inv.total_paisa) }}</td></tr>
+    <tr><td>Received</td><td class="r">{{ paisa_to_pkr(inv.total_received_paisa) }}</td></tr>
+    {% if inv.total_refunded_paisa %}<tr><td>Refunded</td><td class="r">− {{ paisa_to_pkr(inv.total_refunded_paisa) }}</td></tr>{% endif %}
+    <tr><td><strong>Balance due</strong></td><td class="r"><strong>{{ paisa_to_pkr(inv.amount_due_paisa) }}</strong></td></tr>
+  </tbody></table>
+
+  {% if inv.payments %}
+  <h4 style="margin:18px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#6b7280">Payments</h4>
+  <table><thead><tr><th>Date</th><th>Method</th><th>Reference</th><th class="r">Amount</th></tr></thead><tbody>
+    {% for p in inv.payments if p.payment_status == 'SETTLED' %}<tr><td>{{ p.paid_at.strftime('%d %b %Y') }}</td><td>{{ p.method.replace('_',' ').title() }}</td><td>{{ p.reference_code or '—' }}</td><td class="r">{{ paisa_to_pkr(p.amount_paisa) }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% endif %}
+
+  <div class="ft"><span>{{ company.footer }}</span><span>Printed {{ now_str }} · Page {{ loop.index }} of {{ loop.length }}</span></div>
+</section>
+{% endfor %}
+</body></html>

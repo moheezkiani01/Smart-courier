@@ -10,6 +10,7 @@ python -m flask --app wsgi.py db upgrade
 # Ensure all nine roles, permissions, and essential courier catalog exist in PostgreSQL
 echo "[*] Ensuring all nine roles, permissions, and essential courier catalog exist..."
 python -m flask --app wsgi.py init-prod
+python -m flask --app wsgi.py ensure-admin-profiles
 
 # Optional idempotent administrator bootstrapping
 if [ -n "${ADMIN_BOOTSTRAP_EMAIL:-}" ] && [ -n "${ADMIN_BOOTSTRAP_PASSWORD:-}" ]; then

@@ -1,5 +1,9 @@
+import logging
 from datetime import datetime, date
 from flask import render_template, redirect, url_for, flash, request, jsonify, abort
+from app.utils.helpers import flash_route_error
+
+log = logging.getLogger(__name__)
 from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.catalog import catalog_bp
@@ -92,8 +96,7 @@ def rate_card_detail(card_id):
                 flash("Weight pricing band added to rate card.", "success")
                 return redirect(url_for("catalog.rate_card_detail", card_id=card.id))
             except Exception as e:
-                db.session.rollback()
-                flash(f"Error adding rate rule: {str(e)}", "danger")
+                flash_route_error(log, "add rate rule", e)
 
     return render_template("catalog/rate_card_detail.html", card=card, form=rule_form)
 
@@ -125,8 +128,11 @@ def calculator():
                 packaging_type_id=packaging_type_id,
                 discount_code=coupon,
             )
-        except Exception as e:
-            error_message = str(e)
+        except ValueError as ve:
+            error_message = str(ve)
+        except Exception:
+            log.exception("rate calculator failed")
+            error_message = "Unable to calculate rate right now. Please try again."
 
     return render_template(
         "catalog/calculator.html",
@@ -223,8 +229,9 @@ def quote_api():
         })
     except ValueError as ve:
         return jsonify({"status": "error", "message": str(ve)}), 400
-    except Exception as e:
-        return jsonify({"status": "error", "message": f"Unable to calculate rate: {str(e)}"}), 400
+    except Exception:
+        log.exception("quote_api failed")
+        return jsonify({"status": "error", "message": "Unable to calculate rate right now."}), 400
 
 
 @catalog_bp.route("/quote.json", methods=["GET", "POST"])
@@ -279,8 +286,7 @@ def surcharges():
             flash(f"Seasonal surcharge '{name}' saved.", "success")
             return redirect(url_for("catalog.surcharges"))
         except Exception as e:
-            db.session.rollback()
-            flash(str(e), "danger")
+            flash_route_error(log, "save surcharge", e)
 
     items = SeasonalSurcharge.query.filter_by(is_deleted=False).order_by(SeasonalSurcharge.valid_from.desc()).all()
     return render_template("catalog/surcharges.html", surcharges=items, services=services)

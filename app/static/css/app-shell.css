@@ -30,6 +30,9 @@ body{background:var(--bg);color:var(--ink)}
 .pg-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:20px}
 .pg-head h1{font-size:1.5rem;font-weight:700;margin:0}
 .pg-head p{margin:2px 0 0;color:var(--muted)}
+.pg-search{display:flex;border:1px solid var(--line,#e2e8f0);border-radius:10px;background:#fff;overflow:hidden}
+.pg-search input{border:0;outline:0;padding:0 12px;height:40px;min-width:200px;font-size:.9rem}
+.pg-search button{border:0;background:#1259d9;color:#fff;width:42px;cursor:pointer}
 
 /* ---- ONE KPI component, 4 per row, never orphaned ---- */
 .kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:16px}

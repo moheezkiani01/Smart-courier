@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Refunds &amp; Approvals{% endblock %}
+{% block content %}
+<div class="pg-head">
+  <div>
+    <h1>Refund Requests &amp; Approvals</h1>
+    <p>Requests above {{ paisa_to_pkr(auto_limit_paisa) }} by Finance Officers wait for Branch Manager or Super Admin approval.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('finance.invoices') }}" class="btn btn-outline-secondary"><i class="bi bi-receipt me-1"></i>Invoices</a>
+  </div>
+</div>
+
+<ul class="nav nav-pills mb-3 gap-2">
+  <li class="nav-item">
+    <a class="nav-link {{ 'active' if tab == 'pending' else 'bg-white border' }}" href="{{ url_for('finance.refunds', tab='pending') }}">
+      Pending <span class="badge bg-{{ 'light text-dark' if tab == 'pending' else 'warning text-dark' }} ms-1">{{ counts.pending }}</span>
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {{ 'active' if tab == 'processed' else 'bg-white border' }}" href="{{ url_for('finance.refunds', tab='processed') }}">
+      Processed <span class="badge bg-secondary ms-1">{{ counts.processed }}</span>
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {{ 'active' if tab == 'rejected' else 'bg-white border' }}" href="{{ url_for('finance.refunds', tab='rejected') }}">
+      Rejected <span class="badge bg-secondary ms-1">{{ counts.rejected }}</span>
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {{ 'active' if tab == 'all' else 'bg-white border' }}" href="{{ url_for('finance.refunds', tab='all') }}">
+      All <span class="badge bg-secondary ms-1">{{ counts.all }}</span>
+    </a>
+  </li>
+</ul>
+
+<div class="card shadow-sm border-0">
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Refund #</th>
+            <th>Invoice / Customer</th>
+            <th>Reason</th>
+            <th>Amount</th>
+            <th>Method / Ref</th>
+            <th>Requested By</th>
+            <th>Status</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in refunds %}
+          {% set inv = r.payment.invoice %}
+          <tr>
+            <td class="fw-semibold">RF-{{ r.id }}<br><small class="text-muted">{{ format_datetime(r.requested_at) }}</small></td>
+            <td>
+              <a href="{{ url_for('finance.invoice_detail', invoice_id=inv.id) }}" class="fw-semibold text-decoration-none">{{ inv.invoice_number }}</a><br>
+              <small class="text-muted">{{ inv.customer.full_name }}</small>
+            </td>
+            <td>
+              <span class="badge bg-light text-dark border">{{ reason_labels.get(r.reason_code, r.reason_code) }}</span>
+              <div class="small text-muted mt-1">{{ r.reason }}</div>
+              {% if r.decision_note %}<div class="small text-danger">Note: {{ r.decision_note }}</div>{% endif %}
+            </td>
+            <td class="fw-bold">{{ paisa_to_pkr(r.amount_paisa) }}</td>
+            <td>{{ r.method or '—' }}{% if r.reference_code %}<br><code>{{ r.reference_code }}</code>{% endif %}</td>
+            <td>{{ r.requested_by.user.full_name if r.requested_by and r.requested_by.user else (r.authorized_by.user.full_name if r.authorized_by and r.authorized_by.user else '—') }}</td>
+            <td>
+              <span class="badge bg-{{ 'success' if r.refund_status == 'PROCESSED' else ('warning text-dark' if r.refund_status == 'PENDING' else 'danger') }}">{{ r.refund_status }}</span>
+            </td>
+            <td class="text-end">
+              <div class="d-inline-flex gap-1 align-items-center">
+                <a href="{{ url_for('finance.refund_voucher', refund_id=r.id) }}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Print Voucher"><i class="bi bi-printer"></i></a>
+                {% if r.refund_status == 'PENDING' and caps.can_decide_refunds %}
+                  <form action="{{ url_for('finance.approve_refund', refund_id=r.id) }}" method="POST" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-sm btn-success">Approve</button>
+                  </form>
+                  <button class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#rejectRefundModal{{ r.id }}">Reject</button>
+
+                  <div class="modal fade" id="rejectRefundModal{{ r.id }}" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog">
+                      <div class="modal-content text-start">
+                        <div class="modal-header">
+                          <h5 class="modal-title h6">Reject Refund RF-{{ r.id }}</h5>
+                          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <form action="{{ url_for('finance.reject_refund', refund_id=r.id) }}" method="POST">
+                          <div class="modal-body">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <label class="form-label small fw-semibold">Reason for rejecting (min 5 characters)</label>
+                            <input type="text" name="decision_note" class="form-control" minlength="5" maxlength="255" required placeholder="Explain why this refund is rejected">
+                          </div>
+                          <div class="modal-footer">
+                            <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                            <button type="submit" class="btn btn-danger">Confirm Reject</button>
+                          </div>
+                        </form>
+                      </div>
+                    </div>
+                  </div>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="8" class="text-center py-4 text-muted">No refunds in this view.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

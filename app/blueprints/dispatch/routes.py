@@ -1,5 +1,9 @@
+import logging
 from datetime import datetime, date, timedelta
 from flask import render_template, redirect, url_for, flash, request
+from app.utils.helpers import flash_route_error
+
+log = logging.getLogger(__name__)
 from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.dispatch import dispatch_bp
@@ -87,8 +91,7 @@ def new_route():
             flash(f"Delivery route '{route.route_code}' created successfully.", "success")
             return redirect(url_for("dispatch.route_detail", route_id=route.id))
         except Exception as e:
-            db.session.rollback()
-            flash(f"Error creating route: {str(e)}", "danger")
+            flash_route_error(log, "create route", e)
 
     return render_template("dispatch/new_route.html", form=form)
 
@@ -143,8 +146,7 @@ def route_detail(route_id):
             flash(f"Stop #{form.stop_sequence.data} added to route.", "success")
             return redirect(url_for("dispatch.route_detail", route_id=route.id))
         except Exception as e:
-            db.session.rollback()
-            flash(f"Stop assignment failed: {str(e)}", "danger")
+            flash_route_error(log, "add route stop", e)
 
     today = date.today()
     soon = today + timedelta(days=30)

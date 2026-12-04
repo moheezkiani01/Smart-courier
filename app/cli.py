@@ -387,4 +387,12 @@ def register_commands(app):
             f"vehicles={stats['vehicles_created']}"
         )
 
+    @app.cli.command("ensure-admin-profiles")
+    @with_appcontext
+    def ensure_admin_profiles_command():
+        """Create missing Employee staff profiles for all Super Admin users."""
+        from app.services.init_service import ensure_admin_profiles
+        created = ensure_admin_profiles()
+        click.echo(f"[+] Admin staff profiles ensured (created={created}).")
+
 

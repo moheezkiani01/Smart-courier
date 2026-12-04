@@ -1,4 +1,8 @@
+import logging
 from flask import render_template, redirect, url_for, flash, request
+from app.utils.helpers import flash_route_error
+
+log = logging.getLogger(__name__)
 from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.hubs import hubs_bp
@@ -65,8 +69,7 @@ def transfers():
             flash("Hub transfer initiated and freight dispatched.", "success")
             return redirect(url_for("hubs.transfers"))
         except Exception as e:
-            db.session.rollback()
-            flash(f"Transfer error: {str(e)}", "danger")
+            flash_route_error(log, "initiate hub transfer", e)
 
     ids = my_branch_ids()
     transfer_q = HubTransfer.query
@@ -101,8 +104,7 @@ def receive_transfer(transfer_id):
         )
         flash("Hub transfer received and logged.", "success")
     except Exception as e:
-        db.session.rollback()
-        flash(f"Error receiving transfer: {str(e)}", "danger")
+        flash_route_error(log, "receive hub transfer", e)
     return redirect(url_for("hubs.transfers"))
 
 
@@ -165,8 +167,7 @@ def quick_scan():
             flash(f"Scanned {sh.tracking_number} ({selected_scan}) at {hub.name}.", "success")
             return redirect(url_for("hubs.quick_scan", last=sh.tracking_number))
         except Exception as e:
-            db.session.rollback()
-            flash(f"Scan error: {str(e)}", "danger")
+            flash_route_error(log, "record quick scan", e)
 
     hub_ids = [h.id for h in branch_hubs]
     recent_scans = (

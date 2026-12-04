@@ -9,13 +9,15 @@ def paisa_to_pkr(paisa: int) -> str:
     return f"Rs. {pkr:,.2f}"
 
 def pkr_to_paisa(pkr_value) -> int:
-    """Convert PKR amount (float or str) to integer paisa."""
-    if pkr_value is None or pkr_value == "":
+    """Convert PKR amount (Decimal, float, or str) to integer paisa cleanly."""
+    from decimal import Decimal, InvalidOperation
+
+    if pkr_value is None or str(pkr_value).strip() == "":
         return 0
     try:
-        val = float(pkr_value)
-        return int(round(val * 100))
-    except (ValueError, TypeError):
+        dec = Decimal(str(pkr_value).strip())
+        return int((dec * 100).to_integral_value())
+    except (InvalidOperation, ValueError, TypeError):
         return 0
 
 def format_datetime(dt: datetime, fmt: str = "%b %d, %Y %I:%M %p") -> str:
@@ -53,3 +55,21 @@ def generate_employee_code() -> str:
     now = datetime.utcnow()
     rand_suffix = uuid.uuid4().hex[:4].upper()
     return f"EMP-{now.strftime('%y%m')}-{rand_suffix}"
+
+
+GENERIC_ROUTE_ERROR = "Something went wrong and nothing was saved. Please try again, or contact an administrator."
+
+
+def flash_route_error(logger, action: str, exc: Exception) -> None:
+    """Roll back, abort 403 on PermissionError, flash ValueError cleanly, and hide internal exceptions."""
+    from flask import abort, flash
+    from app.extensions import db
+
+    db.session.rollback()
+    if isinstance(exc, PermissionError):
+        abort(403)
+    if isinstance(exc, ValueError):
+        flash(str(exc), "danger")
+        return
+    logger.exception("%s failed", action, exc_info=exc)
+    flash(GENERIC_ROUTE_ERROR, "danger")

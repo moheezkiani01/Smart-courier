@@ -30,20 +30,33 @@ class Invoice(AuditMixin, db.Model):
     items = db.relationship("InvoiceItem", foreign_keys="InvoiceItem.invoice_id", back_populates="invoice", cascade="all, delete-orphan")
     payments = db.relationship("Payment", foreign_keys="Payment.invoice_id", back_populates="invoice", cascade="all, delete-orphan")
 
-    @property
-    def total_paid_paisa(self):
-        paid = sum(p.amount_paisa for p in self.payments if p.payment_status == "SETTLED" and not p.is_deleted)
-        refunded = sum(
-            r.amount_paisa
-            for p in self.payments
+    def _payments(self):
+        return [p for p in self.payments if p.payment_status == "SETTLED" and not p.is_deleted]
+
+    def _refunds(self):
+        return [
+            r
+            for p in self._payments()
             for r in p.refunds
             if r.refund_status == "PROCESSED" and not r.is_deleted
-        )
-        return max(0, paid - refunded)
+        ]
+
+    @property
+    def total_received_paisa(self):
+        return sum(p.amount_paisa for p in self._payments())
+
+    @property
+    def total_refunded_paisa(self):
+        return sum(r.amount_paisa for r in self._refunds())
+
+    @property
+    def total_paid_paisa(self):
+        return max(0, self.total_received_paisa - self.total_refunded_paisa)
 
     @property
     def amount_due_paisa(self):
-        return max(0, self.total_paisa - self.total_paid_paisa)
+        reversed_ = sum(r.amount_paisa for r in self._refunds() if r.reason_code == "PAYMENT_REVERSAL")
+        return max(0, self.total_paisa - (self.total_received_paisa - reversed_))
 
     def __repr__(self):
         return f"<Invoice num='{self.invoice_number}' total={self.total_paisa} status='{self.invoice_status}'>"
@@ -203,17 +216,28 @@ class Refund(AuditMixin, db.Model):
     __tablename__ = "refunds"
     __table_args__ = (
         db.CheckConstraint("amount_paisa > 0", name="chk_refund_amt_pos"),
+        db.CheckConstraint("refund_status IN ('PENDING','PROCESSED','REJECTED')", name="chk_refund_status"),
+        db.CheckConstraint(
+            "reason_code IN ('CANCELLED_SHIPMENT','DAMAGED_LOST','OVERCHARGE','DUPLICATE_PAYMENT','PAYMENT_REVERSAL','OTHER')",
+            name="chk_refund_reason_code",
+        ),
     )
 
     payment_id = db.Column(db.Integer, db.ForeignKey("payments.id", ondelete="RESTRICT"), nullable=False)
-    authorized_by_employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False)
+    requested_by_employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True)
+    authorized_by_employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="RESTRICT"), nullable=True)
     amount_paisa = db.Column(db.Integer, nullable=False)
+    reason_code = db.Column(db.String(30), default="OTHER", server_default="OTHER", nullable=False)
     reason = db.Column(db.String(255), nullable=False)
-    refund_status = db.Column(db.String(30), default="PROCESSED", nullable=False)
+    method = db.Column(db.String(20), nullable=True)
+    reference_code = db.Column(db.String(60), nullable=True)
+    refund_status = db.Column(db.String(30), default="PENDING", nullable=False)
+    decision_note = db.Column(db.String(255), nullable=True)
     requested_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     processed_at = db.Column(db.DateTime, nullable=True)
 
     payment = db.relationship("Payment", foreign_keys=[payment_id], back_populates="refunds")
+    requested_by = db.relationship("Employee", foreign_keys=[requested_by_employee_id])
     authorized_by = db.relationship("Employee", foreign_keys=[authorized_by_employee_id])
 
 

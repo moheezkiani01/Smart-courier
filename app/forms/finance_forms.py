@@ -3,9 +3,10 @@ from wtforms import StringField, IntegerField, SelectField, SubmitField, Decimal
 from wtforms.validators import DataRequired, NumberRange, Length, Optional, Regexp
 
 from app.services.cod_handover_service import CHANNEL_LABELS
+from app.services.finance_service import REASON_LABELS
 
 class PaymentForm(FlaskForm):
-    amount_paisa = IntegerField("Payment Amount (in Paisa)", validators=[DataRequired(), NumberRange(min=1)])
+    amount_pkr = DecimalField("Amount to Pay (PKR)", places=2, validators=[DataRequired(), NumberRange(min=0.01)])
     method = SelectField("Payment Method", choices=[("CASH", "Cash"), ("BANK_TRANSFER", "Bank Transfer"), ("SIMULATED_ONLINE", "Simulated Card / Online")])
     reference_code = StringField("Payment Reference / Slip No", validators=[Optional(), Length(max=80)])
     submit = SubmitField("Record Payment")
@@ -16,9 +17,12 @@ class CodRemittanceForm(FlaskForm):
     submit = SubmitField("Remit to Merchant")
 
 class RefundForm(FlaskForm):
-    amount_paisa = IntegerField("Refund Amount (in Paisa)", validators=[DataRequired(), NumberRange(min=1)])
-    reason = StringField("Reason for Refund", validators=[DataRequired(), Length(max=255)])
-    submit = SubmitField("Authorize Refund")
+    amount_pkr = DecimalField("Amount (PKR)", places=2, validators=[DataRequired(), NumberRange(min=0.01)])
+    reason_code = SelectField("Reason", choices=REASON_LABELS, validators=[DataRequired()])
+    reason = StringField("Details", validators=[DataRequired(), Length(min=5, max=255)])
+    method = SelectField("Returned by", choices=[("CASH", "Cash"), ("BANK_TRANSFER", "Bank transfer")], validators=[DataRequired()])
+    reference_code = StringField("Reference", validators=[Optional(), Length(max=60)])
+    submit = SubmitField("Submit Refund")
 
 
 class CashReceiveForm(FlaskForm):
