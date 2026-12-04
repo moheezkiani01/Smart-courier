@@ -199,13 +199,15 @@ def ensure_viva_demo_accounts(
     password: str = None,
     reset_passwords: bool = False,
     dry_run: bool = False,
+    skip_catalog_init: bool = False,
 ) -> dict:
     """
     Idempotently guarantees that active accounts exist for all 9 roles,
     with appropriate branch, employee, driver, and customer relationships.
     """
-    # Step 1: Ensure underlying master catalog and roles exist
-    init_production_catalog()
+    # Step 1: Ensure underlying master catalog and roles exist (unless already called in same boot)
+    if not skip_catalog_init:
+        init_production_catalog()
 
     branch = Branch.query.filter_by(code="BR-LHR-01").first() or Branch.query.first()
     if not branch and not dry_run:
@@ -297,8 +299,9 @@ def ensure_viva_demo_accounts(
             user.status = "ACTIVE"
             user.is_email_verified = True
             if (reset_passwords or (not user.password_hash)) and account_pwd and not is_protected_real_user:
-                user.set_password(account_pwd)
-                password_assigned = True
+                if not user.password_hash or not user.check_password(account_pwd):
+                    user.set_password(account_pwd)
+                    password_assigned = True
             updated_count += 1
 
         # Also ensure fallback emails for demo accounts get password updated if present
@@ -308,7 +311,8 @@ def ensure_viva_demo_accounts(
                     continue
                 fb_user = User.query.filter_by(email=fb_email, is_deleted=False).first()
                 if fb_user and is_viva_demo_email(fb_user.email):
-                    fb_user.set_password(account_pwd)
+                    if not fb_user.password_hash or not fb_user.check_password(account_pwd):
+                        fb_user.set_password(account_pwd)
 
         # Link role
         if target_role:

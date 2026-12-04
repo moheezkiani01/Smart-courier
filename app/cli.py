@@ -395,4 +395,34 @@ def register_commands(app):
         created = ensure_admin_profiles()
         click.echo(f"[+] Admin staff profiles ensured (created={created}).")
 
+    @app.cli.command("deploy-init")
+    @with_appcontext
+    def deploy_init_command():
+        """Single-process idempotent production boot check for Render startup."""
+        from app.models.organization import Employee
+        from app.models.shipments import Shipment
+        from app.services.init_service import ensure_admin_profiles
+
+        click.echo("[*] deploy-init: verifying catalog, roles, and permissions...", err=False)
+        init_production_catalog()
+        created_profiles = ensure_admin_profiles()
+        click.echo(f"[+] deploy-init: catalog & admin profiles ready (created={created_profiles}).")
+
+        viva_seed = os.environ.get("VIVA_SEED_DEMO_ACCOUNTS", "false").lower() in ("true", "1", "yes")
+        viva_picker = os.environ.get("VIVA_LOGIN_PICKER_ENABLED", "false").lower() in ("true", "1", "yes")
+        if viva_seed or viva_picker:
+            from app.services.viva_demo_accounts_service import ensure_viva_demo_accounts
+            from app.services.branch_staff_seed_service import seed_branch_staff
+
+            pwd = os.environ.get("VIVA_DEMO_PASSWORD") or "123"
+            click.echo("[*] deploy-init: verifying viva demo accounts...")
+            ensure_viva_demo_accounts(password=pwd, reset_passwords=True, skip_catalog_init=True)
+            has_latest_staff = Employee.query.filter_by(employee_no="EMP-3007").first() is not None
+            has_latest_pack = Shipment.query.filter_by(tracking_number="PK-TRK-RF-0002").first() is not None
+            if not (has_latest_staff and has_latest_pack):
+                click.echo("[*] deploy-init: seeding branch staff & Pakistani sample pack...")
+                seed_branch_staff()
+            else:
+                click.echo("[+] deploy-init: branch staff & Pakistani pack already seeded.")
+
 

@@ -26,6 +26,14 @@ def create_app(config_name=None):
                 "DATABASE_URL environment variable pointing to persistent PostgreSQL is required in production. "
                 "Render Free web services have ephemeral storage; SQLite does not persist across restarts or redeploys."
             )
+        if db_uri.startswith("postgresql"):
+            app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+                "pool_pre_ping": True,
+                "pool_recycle": 280,
+                "pool_size": 5,
+                "max_overflow": 5,
+                "connect_args": {"connect_timeout": 15},
+            }
         secret = app.config.get("SECRET_KEY", "")
         if not secret or secret == "smart-courier-dev-secret-key-3.10":
             raise RuntimeError(

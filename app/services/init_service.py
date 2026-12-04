@@ -101,14 +101,15 @@ def init_production_catalog(admin_email: str = None, admin_password: str = None,
         "CUSTOMER": ["SHIPMENT_BOOK", "SHIPMENT_VIEW"],
     }
 
+    existing_rps = {(rp.role_id, rp.permission_id) for rp in RolePermission.query.all()}
     for r_code, perm_list in role_perms_map.items():
         role = roles_dict[r_code]
         for p_code in perm_list:
             perm = perms_dict[p_code]
-            rp = RolePermission.query.filter_by(role_id=role.id, permission_id=perm.id).first()
-            if not rp:
+            if (role.id, perm.id) not in existing_rps:
                 rp = RolePermission(role_id=role.id, permission_id=perm.id)
                 db.session.add(rp)
+                existing_rps.add((role.id, perm.id))
                 stats["role_permissions_created"] += 1
 
     # ==========================================
@@ -239,6 +240,10 @@ def init_production_catalog(admin_email: str = None, admin_password: str = None,
         "SAME_DAY": (50000, 20000, 85000, 18000, 80000, 30000, 140000, 25000),
     }
 
+    existing_rcs = {
+        (rc.service_type_id, rc.origin_zone_id, rc.destination_zone_id)
+        for rc in RateCard.query.all()
+    }
     zone_keys = list(zones_dict.keys())
     for s_code, st_obj in st_dict.items():
         t = tariffs.get(s_code, tariffs["STANDARD"])
@@ -250,13 +255,8 @@ def init_production_catalog(admin_email: str = None, admin_password: str = None,
                 base2 = t[2] if is_intra else t[6]
                 extra2 = t[3] if is_intra else t[7]
 
-                rc = RateCard.query.filter_by(
-                    service_type_id=st_obj.id,
-                    origin_zone_id=zones_dict[o_code].id,
-                    destination_zone_id=zones_dict[d_code].id,
-                ).first()
-
-                if not rc:
+                rc_key = (st_obj.id, zones_dict[o_code].id, zones_dict[d_code].id)
+                if rc_key not in existing_rcs:
                     rc = RateCard(
                         service_type_id=st_obj.id,
                         origin_zone_id=zones_dict[o_code].id,
@@ -267,6 +267,7 @@ def init_production_catalog(admin_email: str = None, admin_password: str = None,
                     )
                     db.session.add(rc)
                     db.session.flush()
+                    existing_rcs.add(rc_key)
                     stats["rate_cards_created"] += 1
 
                     rule1 = RateCardRule(
@@ -349,7 +350,8 @@ def init_production_catalog(admin_email: str = None, admin_password: str = None,
             db.session.add(admin_user)
             db.session.flush()
         else:
-            admin_user.password_hash = generate_password_hash(password)
+            if not admin_user.check_password(password):
+                admin_user.password_hash = generate_password_hash(password)
             admin_user.status = "ACTIVE"
 
         has_ur = UserRole.query.filter_by(user_id=admin_user.id, role_id=admin_role.id).first()
