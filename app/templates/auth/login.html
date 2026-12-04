@@ -1,63 +1,72 @@
-{% extends "base.html" %}
-{% block title %}Sign In{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">{% endblock %}
+{% extends "auth_base.html" %}
+{% block title %}Sign in{% endblock %}
 {% block content %}
-<div class="lg">
-  <section class="lg-brand">
-    <div class="lg-logo"><i class="bi bi-box-seam-fill"></i> Smart<span>Courier</span></div>
-    <h1>Parcel delivery management</h1>
-    <p>Book shipments, track deliveries and manage operations in one place.</p>
-  </section>
-
-  <section class="lg-form">
-    <div class="lg-card">
-      <h2>Sign in</h2>
-      <p class="lg-sub">Enter your account details to continue.</p>
-      <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}" novalidate>
-        {{ form.hidden_tag() }}
-
-        {% if demo_accounts %}
-        <label class="lg-label" for="demo-account-picker">Quick test account <span class="lg-tag">Demo</span></label>
-        <select id="demo-account-picker" class="lg-input">
+<div class="auth">
+<section class="auth-brand">
+  <a class="brand" href="{{ url_for('main.index') }}"><span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Z"/><path d="m3 6.5 9 4.5 9-4.5M12 11v11"/></svg></span><span>Smart<b>Courier</b></span></a>
+  <div class="hero">
+    <div class="hero-kicker"><i></i>Pakistan parcel logistics</div>
+    <h1>Every parcel. Every city. <em>Tracked.</em></h1>
+    <p>One platform for booking, hub operations, delivery runs and Cash on Delivery — from Karachi to Islamabad.</p>
+    <div class="track-card" aria-hidden="true">
+      <div class="tc-top"><div class="tc-id">SC-26120401<small>Overnight Express · 2.5 kg</small></div><span class="tc-badge">Out for delivery</span></div>
+      <div class="tc-route"><div class="tc-city">Karachi<small>Clifton</small></div><div class="tc-line"><svg viewBox="0 0 24 24" fill="none" stroke="#1558d6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7h11v9H2zM13 10h4l3 3v3h-7"/><circle cx="6.5" cy="17.5" r="1.8" fill="#fff"/><circle cx="16.5" cy="17.5" r="1.8" fill="#fff"/></svg></div><div class="tc-city" style="text-align:right">Lahore<small>Gulberg III</small></div></div>
+      <div class="tc-steps"><div class="tc-step done">Booked</div><div class="tc-step done">Picked up</div><div class="tc-step done">At hub</div><div class="tc-step now">Out for delivery</div></div>
+    </div>
+  </div>
+  <div class="auth-brand-foot">
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Secure sign-in</span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Hub-to-door tracking</span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>Cash on Delivery</span>
+  </div>
+</section>
+<section class="auth-pane">
+  <div class="card-login">
+    {% with messages = get_flashed_messages(with_categories=true) %}{% for cat, msg in messages %}
+    <div class="alert-inline {{ 'info' if cat in ('info','warning') else ('success' if cat=='success' else '') }}">{{ msg }}</div>
+    {% endfor %}{% endwith %}
+    <h2>Welcome back</h2><p class="sub">Sign in to manage your parcels and deliveries.</p>
+    <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}" novalidate>
+      {{ form.hidden_tag() }}
+      {% if demo_accounts %}
+      <div class="fld"><label for="demo-account-picker">Quick test account <span class="tag">Demo</span></label>
+        <select id="demo-account-picker" class="plain">
           <option value="">Select a role…</option>
           {% for a in demo_accounts %}<option value="{{ a.email }}">{{ a.role }}{% if a.label %} — {{ a.label }}{% endif %}</option>{% endfor %}
         </select>
-        <div class="lg-help">Fills the email only. Password is still required.</div>
-        {% endif %}
-
-        <label class="lg-label" for="{{ form.email.id }}">Email</label>
-        {{ form.email(class="lg-input", placeholder="name@company.com", autocomplete="username") }}
-        {% for e in form.email.errors %}<div class="lg-err">{{ e }}</div>{% endfor %}
-
-        <label class="lg-label" for="{{ form.password.id }}">Password</label>
-        <div class="lg-pw">
-          {{ form.password(class="lg-input", placeholder="Password", autocomplete="current-password") }}
-          <button type="button" id="pw-toggle" aria-label="Show password"><i class="bi bi-eye"></i></button>
-        </div>
-        {% for e in form.password.errors %}<div class="lg-err">{{ e }}</div>{% endfor %}
-
-        <label class="lg-check">{{ form.remember_me() }} Remember me</label>
-        {{ form.submit(class="lg-btn") }}
-      </form>
-
-      <a class="lg-btn-ghost" href="{{ url_for('auth.register') }}">Create customer account</a>
-      <div class="lg-or"><span>Track a parcel</span></div>
-      <form method="GET" action="{{ url_for('tracking.search') }}" class="lg-track">
-        <input type="text" name="tracking_number" placeholder="Tracking number" required aria-label="Tracking number">
-        <button type="submit" aria-label="Track"><i class="bi bi-arrow-right"></i></button>
-      </form>
-    </div>
-  </section>
-</div>
+        <div class="help">Fills the email only. Password is still required.</div></div>
+      {% endif %}
+      <div class="fld"><label for="{{ form.email.id }}">Email address</label>
+        <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+          {{ form.email(placeholder="name@company.com", autocomplete="username") }}</div>
+        {% for e in form.email.errors %}<div class="err">{{ e }}</div>{% endfor %}</div>
+      <div class="fld"><label for="{{ form.password.id }}">Password</label>
+        <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          {{ form.password(placeholder="Enter your password", autocomplete="current-password") }}
+          <button type="button" class="eye" id="pw-toggle" aria-label="Show password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+        {% for e in form.password.errors %}<div class="err">{{ e }}</div>{% endfor %}</div>
+      <div class="row-opts"><label>{{ form.remember_me() }} Remember me</label></div>
+      <button class="btn-main" type="submit">Sign in</button>
+    </form>
+    <a class="btn-alt" href="{{ url_for('auth.register') }}">Create customer account</a>
+  </div>
+  <form class="track" method="GET" action="{{ url_for('tracking.search') }}"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="text" name="tracking_number" placeholder="Tracking number" aria-label="Tracking number" required><button type="submit">Track</button></form>
+  <div class="pane-foot">© 2026 Smart Courier</div>
+</section></div>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-  var w = document.getElementById('{{ form.password.id }}');
+  var email = document.getElementById('{{ form.email.id }}');
+  var pass  = document.getElementById('{{ form.password.id }}');
   {% if demo_accounts %}
-  var p = document.getElementById('demo-account-picker'), e = document.getElementById('{{ form.email.id }}');
-  if (p && e && w) p.addEventListener('change', function () { if (this.value) e.value = this.value; w.value = ''; w.focus(); });
+  var picker = document.getElementById('demo-account-picker');
+  if (picker && email && pass) picker.addEventListener('change', function () {
+    if (this.value) { email.value = this.value; pass.value = ''; pass.focus(); }
+  });
   {% endif %}
   var t = document.getElementById('pw-toggle');
-  if (t && w) t.addEventListener('click', function () { var s = w.type === 'password'; w.type = s ? 'text' : 'password'; t.firstElementChild.className = s ? 'bi bi-eye-slash' : 'bi bi-eye'; });
+  if (t && pass) t.addEventListener('click', function () {
+    pass.type = pass.type === 'password' ? 'text' : 'password';
+  });
 });
 </script>
 {% endblock %}

@@ -10,24 +10,27 @@ def login_as(client, email, password="AdminPass@1234"):
 
 
 def test_modern_login_page_renders_split_layout(client):
-    """Verify clean static login page renders without animations or passwordless quick-login."""
+    """Verify clean static login page renders without animations, navbar/footer, or quick-login."""
     client.post("/auth/logout", follow_redirects=True)
     res = client.get("/auth/login")
     assert res.status_code == 200
     html = res.data.decode("utf-8")
-    assert 'class="lg"' in html
-    assert 'class="lg-brand"' in html
-    assert 'class="lg-form"' in html
-    assert 'class="lg-card"' in html
-    assert "Parcel delivery management" in html
+    assert 'class="auth"' in html
+    assert 'class="auth-brand"' in html
+    assert 'class="auth-pane"' in html
+    assert 'class="card-login"' in html
+    assert "Every parcel. Every city." in html
     assert "Sign in" in html
     assert 'name="email"' in html or 'id="email"' in html
     assert 'name="password"' in html or 'id="password"' in html
-    assert "login.css" in html
+    assert "auth.css" in html
+    assert "<nav" not in html
+    assert "56 Relational Tables" not in html
+    assert "Relational Engine Active" not in html
     assert "quick-login" not in html
     assert "QUICK LOGIN — NO PASSWORD" not in html
 
-    css_res = client.get("/static/css/login.css")
+    css_res = client.get("/static/css/auth.css")
     assert css_res.status_code == 200
     assert b"@keyframes" not in css_res.data
 

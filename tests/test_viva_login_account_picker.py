@@ -26,7 +26,7 @@ def test_viva_login_picker_disabled_by_default(client, app):
 
     assert "demo-account-picker" not in html
     assert "Quick test account" not in html
-    assert "Demo" not in html or 'class="lg-tag"' not in html
+    assert "Demo" not in html or 'class="tag"' not in html
 
 
 def test_viva_login_picker_enabled_default_candidates(client, app):

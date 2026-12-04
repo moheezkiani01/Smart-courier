@@ -1,49 +1,62 @@
-{% extends "base.html" %}
-{% import "macros/forms.html" as ui %}
-
-{% block title %}Register as Customer{% endblock %}
-
+{% extends "auth_base.html" %}
+{% block title %}Create customer account{% endblock %}
 {% block content %}
-<div class="row justify-content-center my-5">
-    <div class="col-md-7 col-lg-6">
-        <div class="card border-0 shadow-lg rounded-4 p-4">
-            <div class="text-center mb-4">
-                <i class="bi bi-person-plus-fill text-warning fs-1"></i>
-                <h3 class="fw-bold mt-2">Create Customer Account</h3>
-                <p class="text-muted small">Register to book parcels, schedule pickups, and track deliveries</p>
-            </div>
-
-            <form method="POST" action="{{ url_for('auth.register') }}">
-                {{ form.hidden_tag() }}
-
-                {{ ui.render_field(form.full_name, placeholder="e.g. Tariq Mahmood") }}
-                {{ ui.render_field(form.email, placeholder="e.g. yourname@example.com") }}
-                {{ ui.render_field(form.phone, placeholder="e.g. +923001234567") }}
-
-                <div class="row">
-                    <div class="col-md-6">
-                        {{ ui.render_field(form.password, placeholder="••••••••") }}
-                    </div>
-                    <div class="col-md-6">
-                        {{ ui.render_field(form.confirm_password, placeholder="••••••••") }}
-                    </div>
-                </div>
-
-                <div class="mb-3 form-check">
-                    {{ form.agree_terms(class="form-check-input") }}
-                    {{ form.agree_terms.label(class="form-check-label small text-muted") }}
-                </div>
-
-                <div class="d-grid mt-4">
-                    {{ form.submit(class="btn btn-warning btn-lg fw-bold text-dark") }}
-                </div>
-            </form>
-
-            <div class="mt-4 text-center small text-muted border-top pt-3">
-                <span>Already have an account? </span>
-                <a href="{{ url_for('auth.login') }}" class="text-primary fw-semibold">Sign in here</a>
-            </div>
-        </div>
+<div class="auth">
+<section class="auth-brand">
+  <a class="brand" href="{{ url_for('main.index') }}"><span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Z"/><path d="m3 6.5 9 4.5 9-4.5M12 11v11"/></svg></span><span>Smart<b>Courier</b></span></a>
+  <div class="hero">
+    <div class="hero-kicker"><i></i>Pakistan parcel logistics</div>
+    <h1>Ship smarter from <em>day one.</em></h1>
+    <p>Register a customer account to book parcels, download waybills, manage saved addresses and track deliveries across Pakistan.</p>
+    <div class="track-card" aria-hidden="true">
+      <div class="tc-top"><div class="tc-id">SC-26120401<small>Overnight Express · 2.5 kg</small></div><span class="tc-badge">Out for delivery</span></div>
+      <div class="tc-route"><div class="tc-city">Karachi<small>Clifton</small></div><div class="tc-line"><svg viewBox="0 0 24 24" fill="none" stroke="#1558d6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7h11v9H2zM13 10h4l3 3v3h-7"/><circle cx="6.5" cy="17.5" r="1.8" fill="#fff"/><circle cx="16.5" cy="17.5" r="1.8" fill="#fff"/></svg></div><div class="tc-city" style="text-align:right">Lahore<small>Gulberg III</small></div></div>
+      <div class="tc-steps"><div class="tc-step done">Booked</div><div class="tc-step done">Picked up</div><div class="tc-step done">At hub</div><div class="tc-step now">Out for delivery</div></div>
     </div>
-</div>
+  </div>
+  <div class="auth-brand-foot">
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Secure sign-in</span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Hub-to-door tracking</span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>Cash on Delivery</span>
+  </div>
+</section>
+<section class="auth-pane">
+  <div class="card-login card-login-wide">
+    {% with messages = get_flashed_messages(with_categories=true) %}{% for cat, msg in messages %}
+    <div class="alert-inline {{ 'info' if cat in ('info','warning') else ('success' if cat=='success' else '') }}">{{ msg }}</div>
+    {% endfor %}{% endwith %}
+    <h2>Create your account</h2><p class="sub">Book and track parcels in minutes.</p>
+    <form method="POST" action="{{ url_for('auth.register') }}" novalidate>
+      {{ form.hidden_tag() }}
+      <div class="fld"><label for="{{ form.full_name.id }}">Full name</label>
+        <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+          {{ form.full_name(placeholder="e.g. Tariq Mahmood") }}</div>
+        {% for e in form.full_name.errors %}<div class="err">{{ e }}</div>{% endfor %}</div>
+      <div class="row-2">
+        <div class="fld"><label for="{{ form.email.id }}">Email address</label>
+          <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+            {{ form.email(placeholder="name@example.com", autocomplete="email") }}</div>
+          {% for e in form.email.errors %}<div class="err">{{ e }}</div>{% endfor %}</div>
+        <div class="fld"><label for="{{ form.phone.id }}">Phone number</label>
+          <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 3.1 5.2 2 2 0 0 1 5.1 3h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.4 2.1L9.1 11a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.6 1.9Z"/></svg>
+            {{ form.phone(placeholder="+923001234567") }}</div>
+          {% for e in form.phone.errors %}<div class="err">{{ e }}</div>{% endfor %}</div>
+      </div>
+      <div class="row-2">
+        <div class="fld"><label for="{{ form.password.id }}">Password</label>
+          <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+            {{ form.password(placeholder="Min 6 characters", autocomplete="new-password") }}</div>
+          {% for e in form.password.errors %}<div class="err">{{ e }}</div>{% endfor %}</div>
+        <div class="fld"><label for="{{ form.confirm_password.id }}">Confirm password</label>
+          <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+            {{ form.confirm_password(placeholder="Repeat password", autocomplete="new-password") }}</div>
+          {% for e in form.confirm_password.errors %}<div class="err">{{ e }}</div>{% endfor %}</div>
+      </div>
+      <div class="row-opts"><label>{{ form.agree_terms() }} I agree to the Terms of Service &amp; Privacy Policy</label></div>
+      <button class="btn-main" type="submit">Create customer account</button>
+    </form>
+    <a class="btn-alt" href="{{ url_for('auth.login') }}">Already have an account? Sign in</a>
+  </div>
+  <div class="pane-foot">© 2026 Smart Courier</div>
+</section></div>
 {% endblock %}
