@@ -112,12 +112,24 @@ def test_driver_cannot_transition_unassigned_shipment(client, app):
     client.post("/auth/logout", follow_redirects=True)
 
 def test_driver_cannot_view_unassigned_shipment_details_or_label(client, app):
-    """Priority 3: Verify driver cannot view details or label for unassigned shipment."""
+    """Priority 3: Verify driver cannot view details or label for an unrelated shipment.
+
+    "Unrelated" is more than "not on my route": a driver may read a
+    shipment assigned to them (route or pickup) or one whose COD they
+    collected / handed over (/driver/cash links those). Pick a shipment
+    with none of those links.
+    """
     with app.app_context():
+        from app.models.finance import CodCollection, CodHandover, CodHandoverItem
+
         driver_user = User.query.filter_by(email="driver1@smartcourier.pk").first()
         driver = driver_user.employee.driver_profile
-        all_assigned_ids = [s[0] for s in db.session.query(RouteStop.shipment_id).join(Route, RouteStop.route_id == Route.id).filter(Route.driver_id == driver.id).all()]
-        unassigned_shipment = Shipment.query.filter(~Shipment.id.in_(all_assigned_ids) if all_assigned_ids else True).first()
+        linked_ids = {s[0] for s in db.session.query(RouteStop.shipment_id).join(Route, RouteStop.route_id == Route.id).filter(Route.driver_id == driver.id).all()}
+        linked_ids.update(s[0] for s in db.session.query(PickupRequest.shipment_id).join(PickupAssignment, PickupAssignment.pickup_request_id == PickupRequest.id).filter(PickupAssignment.driver_id == driver.id).all())
+        linked_ids.update(s[0] for s in db.session.query(CodCollection.shipment_id).filter(CodCollection.collected_by_driver_id == driver.id).all())
+        linked_ids.update(s[0] for s in db.session.query(CodCollection.shipment_id).join(CodHandoverItem, CodHandoverItem.cod_collection_id == CodCollection.id).join(CodHandover, CodHandoverItem.handover_id == CodHandover.id).filter(CodHandover.driver_id == driver.id).all())
+        unassigned_shipment = Shipment.query.filter(Shipment.is_deleted == False, ~Shipment.id.in_(linked_ids) if linked_ids else True).first()
+        assert unassigned_shipment is not None
 
     login_as(client, "driver1@smartcourier.pk")
     res_show = client.get(f"/shipments/{unassigned_shipment.id}")

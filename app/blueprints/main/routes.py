@@ -7,16 +7,22 @@ from datetime import date, datetime, timedelta
 from flask import render_template, redirect, url_for
 from flask_login import current_user
 from sqlalchemy import or_
+from sqlalchemy.orm import selectinload
 from app.extensions import db
 from app.blueprints.main import main_bp
 from app.models.catalog import Customer
 from app.models.dispatch import DeliveryAttempt, HubTransfer, Route, RouteStop, ShipmentScan, Vehicle
 from app.models.finance import CodCollection, CodHandover, CodRemittance, Invoice, Payment, Refund
 from app.models.organization import Branch, BranchZone, Employee, Hub
-from app.models.shipments import PickupRequest, Shipment, ShipmentStatusHistory
+from app.models.shipments import PickupAssignment, PickupRequest, Shipment, ShipmentStatusHistory
 from app.models.support import CustomerFeedback, SupportTicket
-from app.security.scope import is_super, my_branch_ids, my_branch_name, scope_by_branch, scope_customers
+from app.security.scope import is_super, my_branch_ids, my_branch_name, scope_by_branch, scope_customers, scope_tickets
 from app.utils.helpers import paisa_to_pkr
+
+# Invoice money properties walk payments -> refunds; without this the
+# dashboard paid one lazy query per invoice plus one per payment
+# (128 of 188 statements in the 2026-12-11 QA benchmark).
+_INVOICE_MONEY_LOADS = selectinload(Invoice.payments).selectinload(Payment.refunds)
 
 
 def _scoped_shipments_query(user, is_cust, is_driver):
@@ -288,13 +294,20 @@ def _expected_text(shipment, today):
     return f"Expected {when} · running late"
 
 
-def _branch_on_time_rates(shipments_q, days=30):
+def _branch_on_time_rates(shipments_q, days=30, allowed_branch_ids=None):
     """Per destination-branch on-time rate over the last ``days`` days.
 
     A delivered shipment counts as on time when its delivery date
     (latest DELIVERED status-history entry, else updated_at) is on or
     before its promised date. Only branches with at least one delivered
     shipment with a promised date qualify; top 3 by rate.
+
+    ``allowed_branch_ids`` (None = all, i.e. Super Admin) restricts which
+    destination branches may be *shown*. shipments_q alone is not enough:
+    it is origin-OR-destination scoped, so a Lahore manager's queue holds
+    Lahore->Karachi parcels and the panel used to present a "Karachi"
+    rate computed from that partial slice. Branch staff now see only
+    their own branch(es) in this panel.
     """
     today = datetime.utcnow().date()
     window_start = today - timedelta(days=days)
@@ -335,7 +348,7 @@ def _branch_on_time_rates(shipments_q, days=30):
         if ddate is None or ddate < window_start:
             continue
         bid = dest_id or orig_id
-        if not bid:
+        if not bid or (allowed_branch_ids is not None and bid not in allowed_branch_ids):
             continue
         on_time, total = agg.get(bid, (0, 0))
         agg[bid] = (on_time + (1 if ddate <= promised else 0), total + 1)
@@ -356,7 +369,7 @@ def _branch_on_time_rates(shipments_q, days=30):
     return out[:3]
 
 
-def _branch_delivery_counts(shipments_q, days=30):
+def _branch_delivery_counts(shipments_q, days=30, allowed_branch_ids=None):
     """Delivered-parcel counts per destination branch over the last ``days``
     days (delivery date = latest DELIVERED status-history entry, else
     updated_at). Shown only as a plain count — never as a rate — when no
@@ -397,7 +410,7 @@ def _branch_delivery_counts(shipments_q, days=30):
         if ddate is None or ddate < window_start:
             continue
         bid = dest_id or orig_id
-        if not bid:
+        if not bid or (allowed_branch_ids is not None and bid not in allowed_branch_ids):
             continue
         agg[bid] = agg.get(bid, 0) + 1
     out = []
@@ -568,8 +581,11 @@ def index():
     spark_delivered = _sparkline_path(delivered_daily)
     spark_failed = _sparkline_path(failed_daily)
 
-    branch_on_time = _branch_on_time_rates(shipments_q, 30)
-    branch_deliveries = _branch_delivery_counts(shipments_q, 30) if not branch_on_time else []
+    # Super Admin (ids None) sees every branch; a customer only ever sees
+    # their own parcels; branch staff/drivers see only their branch(es).
+    panel_branch_ids = None if is_cust else ids
+    branch_on_time = _branch_on_time_rates(shipments_q, 30, panel_branch_ids)
+    branch_deliveries = _branch_delivery_counts(shipments_q, 30, panel_branch_ids) if not branch_on_time else []
 
     # Revenue today + COD collected today (Super Admin / Branch Manager /
     # Finance only — other roles do not see money figures). Revenue uses
@@ -614,7 +630,11 @@ def index():
 
     if is_cust:
         cid = current_user.customer.id if current_user.customer else -1
-        cust_invoices = Invoice.query.filter_by(customer_id=cid, is_deleted=False).all()
+        cust_invoices = (
+            Invoice.query.filter_by(customer_id=cid, is_deleted=False)
+            .options(_INVOICE_MONEY_LOADS)
+            .all()
+        )
         customer_due_paisa = sum(inv.amount_due_paisa for inv in cust_invoices)
     elif super_admin or is_bm or is_fin:
         inv_q = scope_by_branch(
@@ -622,7 +642,7 @@ def index():
             Shipment.origin_branch_id,
             Shipment.destination_branch_id,
         )
-        all_invs = inv_q.all()
+        all_invs = inv_q.options(_INVOICE_MONEY_LOADS).all()
         total_revenue_paisa = sum(
             inv.total_paid_paisa
             for inv in all_invs
@@ -651,41 +671,61 @@ def index():
         )
         cod_remitted_paisa = sum(r.amount_paisa for r in cod_remit_q.all())
 
-    # Support tickets (scoped)
-    tickets_q = SupportTicket.query.filter(
-        SupportTicket.ticket_status.in_(["OPEN", "IN_PROGRESS"]),
-        SupportTicket.is_deleted == False,
+    # Support tickets (scoped): see scope_tickets -- shipment tickets by
+    # origin/destination branch, shipment-less tickets only via a branch
+    # customer or assigned branch employee, drivers only their routes.
+    # (Previously every shipment-less ticket counted on every branch
+    # dashboard, and a driver got the whole branch queue.)
+    tickets_q = scope_tickets(
+        SupportTicket.query.filter(
+            SupportTicket.ticket_status.in_(["OPEN", "IN_PROGRESS"]),
+            SupportTicket.is_deleted == False,
+        )
     )
-    if is_cust:
-        cid = current_user.customer.id if current_user.customer else -1
-        tickets_q = tickets_q.filter_by(customer_id=cid)
-    elif not super_admin:
-        if not ids:
-            tickets_q = tickets_q.filter(SupportTicket.shipment_id == None)
-        else:
-            tickets_q = tickets_q.outerjoin(Shipment, SupportTicket.shipment_id == Shipment.id).filter(
-                or_(
-                    Shipment.origin_branch_id.in_(ids),
-                    Shipment.destination_branch_id.in_(ids),
-                    SupportTicket.shipment_id == None,
-                )
-            )
     open_tickets = tickets_q.count()
     urgent_tickets = tickets_q.filter(SupportTicket.priority.in_(["HIGH", "URGENT"])).count()
 
-    # Branch-scoped operations counters
-    active_routes = scope_by_branch(
-        Route.query.filter(Route.route_status.in_(["PLANNED", "ACTIVE", "IN_PROGRESS"]), Route.is_deleted == False),
-        Route.branch_id,
-    ).count() if not is_cust else 0
-
-    pending_pickups = scope_by_branch(
-        PickupRequest.query.join(Shipment, PickupRequest.shipment_id == Shipment.id).filter(
-            PickupRequest.pickup_status == "PENDING",
-            PickupRequest.is_deleted == False,
-        ),
-        Shipment.origin_branch_id,
-    ).count() if not is_cust else 0
+    # Operations counters: branch-scoped for staff, own-work for a driver
+    # (the "routes active" KPI hint used to show a driver the whole branch).
+    if is_cust:
+        active_routes = 0
+        pending_pickups = 0
+    elif is_driver:
+        _emp = getattr(current_user, "employee", None)
+        _drv = _emp.driver_profile if _emp else None
+        if _drv:
+            active_routes = Route.query.filter(
+                Route.driver_id == _drv.id,
+                Route.route_status.in_(["PLANNED", "ACTIVE", "IN_PROGRESS"]),
+                Route.is_deleted == False,
+            ).count()
+            pending_pickups = (
+                PickupRequest.query.join(
+                    PickupAssignment, PickupAssignment.pickup_request_id == PickupRequest.id
+                )
+                .filter(
+                    PickupAssignment.driver_id == _drv.id,
+                    PickupAssignment.is_deleted == False,
+                    PickupRequest.pickup_status == "PENDING",
+                    PickupRequest.is_deleted == False,
+                )
+                .count()
+            )
+        else:
+            active_routes = 0
+            pending_pickups = 0
+    else:
+        active_routes = scope_by_branch(
+            Route.query.filter(Route.route_status.in_(["PLANNED", "ACTIVE", "IN_PROGRESS"]), Route.is_deleted == False),
+            Route.branch_id,
+        ).count()
+        pending_pickups = scope_by_branch(
+            PickupRequest.query.join(Shipment, PickupRequest.shipment_id == Shipment.id).filter(
+                PickupRequest.pickup_status == "PENDING",
+                PickupRequest.is_deleted == False,
+            ),
+            Shipment.origin_branch_id,
+        ).count()
 
     # Organization at a glance (Super Admin / Branch Manager, exactly 8 tiles)
     org = None
@@ -777,9 +817,11 @@ def index():
         ]
     else:
         # Support Agent / fallback
-        resolved_cnt = SupportTicket.query.filter(
-            SupportTicket.ticket_status.in_(["RESOLVED", "CLOSED"]),
-            SupportTicket.is_deleted == False,
+        resolved_cnt = scope_tickets(
+            SupportTicket.query.filter(
+                SupportTicket.ticket_status.in_(["RESOLVED", "CLOSED"]),
+                SupportTicket.is_deleted == False,
+            )
         ).count()
         cust_cnt = scope_customers(Customer.query.filter_by(is_deleted=False)).count()
         row2_cards = [
@@ -841,6 +883,7 @@ def index():
             )
         unpaid_invoices = (
             Invoice.query.filter_by(customer_id=cid, invoice_status="ISSUED", is_deleted=False)
+            .options(_INVOICE_MONEY_LOADS)
             .order_by(Invoice.due_at.asc())
             .all()
         )

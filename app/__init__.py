@@ -153,8 +153,9 @@ def create_app(config_name=None):
     def inject_recycle_bin_count():
         """Live Recycle Bin badge for the sidebar (Super Admin only).
 
-        Computed once per request and cached on ``g`` — it is a COUNT
-        across every registered entity type, so it is only run when the
+        Computed once per request and cached on ``g``. It is a single
+        UNION ALL count across every registered entity type (see
+        ``recycle_bin_service.type_counts``), and it is only run when the
         signed-in user can actually open the bin.
         """
         from flask import g

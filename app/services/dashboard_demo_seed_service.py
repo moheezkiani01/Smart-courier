@@ -23,10 +23,13 @@ Design rules (no silent failures):
   date. Booked dates spread over the last 14 days so the 7/30/90-day
   charts and week-over-week change are non-empty.
 - No OTP value is ever stored or displayed (the model keeps only a hash).
-- No new login users are created: the pack reuses the viva merchant
-  customer (or the base demo customer), the first driver in the database
-  (the same driver the Super Admin "My Runs" / "Cash in Hand" pages show)
-  and existing branch staff.
+- No new login users are created: the pack belongs to the exact demo
+  logins (customer@smartcourier.pk / driver1@smartcourier.pk) when they
+  exist, else the previous fallbacks, plus existing branch staff.
+- Seeding alone goes stale (create-only rows keep their first dates), so
+  every seed run ends with the once-per-day refresh at the bottom of this
+  module: the same demo-keyed rows are re-dated and repaired relative to
+  today. Real rows are never touched; see _refresh_pack.
 """
 import json
 from datetime import date, datetime, time, timedelta
@@ -37,6 +40,7 @@ from app.extensions import db
 from app.models.auth import User
 from app.models.catalog import (
     Customer,
+    CustomerAddress,
     ParcelCategory,
     PackagingType,
     RateCard,
@@ -83,6 +87,12 @@ from app.models.support import (
 )
 
 MARKER_KEY = "DASHBOARD_DEMO_PACK_V1"
+REFRESH_MARKER_KEY = "DASHBOARD_DEMO_REFRESH_V1"
+# The exact viva logins the pack must belong to (see
+# viva_demo_accounts_service). The pack was originally seeded under the
+# viva *merchant* customer, so the customer@ login saw almost nothing.
+DEMO_CUSTOMER_EMAIL = "customer@smartcourier.pk"
+DEMO_DRIVER_EMAIL = "driver1@smartcourier.pk"
 TRACKING_PREFIX = "SC-DASH-"
 INVOICE_PREFIX = "INV-DASH-"
 TICKET_PREFIX = "TKT-DASH-"
@@ -110,7 +120,34 @@ ITEM_DEFS = [
     ("cash_in_hand", "Cash in hand (driver COD outstanding)", 3),
     ("invoices", "Invoices for demo shipments", 15),
     ("ops_supporting", "Supporting rows (scans / transfers / pickups / notifications)", 1),
+    # Freshness / richness guarantees (daily refresh). Money items are
+    # measured in paisa, so a minimum of 1 means "strictly above Rs. 0".
+    ("bookings_today", "Demo bookings today", 1),
+    ("bookings_last_7d", "Demo bookings in the last 7 days", 5),
+    ("revenue_today_paisa", "Revenue today (paisa, must be > 0)", 1),
+    ("cod_today_paisa", "COD collected today (paisa, must be > 0)", 1),
+    ("demo_customer_parcels", "Demo customer parcels (customer@ login)", 10),
+    ("demo_customer_in_progress", "Demo customer parcels in progress", 3),
+    ("demo_customer_delivered", "Demo customer parcels delivered", 3),
+    ("demo_customer_unpaid", "Demo customer unpaid invoices (balance > 0)", 1),
+    ("demo_customer_tickets", "Demo customer support tickets", 2),
+    ("demo_customer_address", "Demo customer saved addresses", 1),
+    ("driver_stops_today", "Demo driver open stops today (driver1@ login)", 2),
+    ("driver_delivered", "Demo driver delivered parcels (on his routes)", 2),
+    ("driver_handovers_pending", "Demo driver COD handovers pending approval", 1),
+    ("demo_routes_with_stops", "Demo routes that have stops", 4),
 ]
+
+# Items measured against the pack itself (not the global dashboard), used
+# by verify_dashboard_demo: global counts could hide a broken demo login.
+PACK_SCOPED_KEYS = {
+    "invoices", "ops_supporting", "bookings_today", "bookings_last_7d",
+    "revenue_today_paisa", "cod_today_paisa", "demo_customer_parcels",
+    "demo_customer_in_progress", "demo_customer_delivered",
+    "demo_customer_unpaid", "demo_customer_tickets", "demo_customer_address",
+    "driver_stops_today", "driver_delivered", "driver_handovers_pending",
+    "demo_routes_with_stops",
+}
 
 # One spec per demo shipment. booked_days_ago spreads bookings over the
 # last 14 days; promised_offset is days from today (negative = overdue).
@@ -225,6 +262,14 @@ ROUTE_SPECS = [
     dict(code="ROUTE-DASH-KHI-01", branch_city="Karachi", vehicle_plate="DASH-KHI-01",
          date_offset=0, status="ACTIVE",
          stops=[("04", "DELIVERY", 1)]),
+    # Yesterday's completed run. Without a delivered parcel on one of his
+    # own route stops the demo driver's dashboard showed Delivered = 0,
+    # because the driver scope is "shipments on my routes" (main routes
+    # _scoped_shipments_query), not "attempts I made". 14/15 are the two
+    # parcels delivered yesterday with COD submitted for approval.
+    dict(code="ROUTE-DASH-LHR-HIST", branch_city="Lahore", vehicle_plate="DASH-LHR-01",
+         date_offset=-1, status="COMPLETED",
+         stops=[("14", "DELIVERY", 1), ("15", "DELIVERY", 2)]),
 ]
 
 HANDOVER_SPECS = [
@@ -300,8 +345,8 @@ def format_report_table(result):
     return "\n".join(lines)
 
 
-def _today_window():
-    today = date.today()
+def _today_window(on_date=None):
+    today = on_date or date.today()
     start = datetime.combine(today, datetime.min.time())
     return today, start, start + timedelta(days=1)
 
@@ -324,6 +369,8 @@ class _Ctx:
         self.admin_user = None
         self.driver = None
         self.driver_user = None
+        self.demo_customer = None  # exact customer@ login's Customer, or None
+        self.demo_driver = None    # exact driver1@ login's Driver, or None
         self.booking_employee = None
         self.finance_employee = None
         self.support_employee = None
@@ -352,9 +399,20 @@ def _resolve_prereqs():
     """
     ctx = _Ctx()
     ctx.admin_user = User.query.filter_by(email="admin@smartcourier.pk", is_deleted=False).first()
-    # Viva merchant first (the live demo customer), else the base customer.
+    # The EXACT demo customer login first. This pack used to prefer the
+    # viva *merchant* customer, so on the live DB (where both exist) all
+    # 15 parcels belonged to a customer nobody logs in as and the
+    # customer@ dashboard showed 1 booked / 0 delivered / Rs. 0. Resolve
+    # through the login user (Customer.email can drift), then by email.
+    demo_cust_user = User.query.filter_by(email=DEMO_CUSTOMER_EMAIL, is_deleted=False).first()
+    ctx.demo_customer = (
+        (Customer.query.filter_by(user_id=demo_cust_user.id, is_deleted=False).first()
+         if demo_cust_user else None)
+        or Customer.query.filter_by(email=DEMO_CUSTOMER_EMAIL, is_deleted=False).first()
+    )
     ctx.customer = (
-        Customer.query.filter_by(email="viva.merchant@smartcourier.pk", is_deleted=False).first()
+        ctx.demo_customer
+        or Customer.query.filter_by(email="viva.merchant@smartcourier.pk", is_deleted=False).first()
         or Customer.query.filter_by(customer_code="CUST-PK-1001", is_deleted=False).first()
         or Customer.query.filter_by(is_deleted=False).first()
     )
@@ -363,10 +421,17 @@ def _resolve_prereqs():
     else:
         ctx.customer_user = User.query.filter_by(id=ctx.customer.user_id, is_deleted=False).first() if ctx.customer.user_id else None
 
-    # The FIRST driver in the database: this is the driver the Super Admin
-    # "My Runs" and "Cash in Hand" pages show (they fall back to the first
-    # driver), and the base demo driver Kamran Akram.
-    ctx.driver = Driver.query.filter_by(is_deleted=False).order_by(Driver.id).first()
+    # The EXACT demo driver login first (driver1@), else the first driver
+    # in the database (the one the Super Admin "My Runs" / "Cash in Hand"
+    # pages fall back to).
+    demo_drv_user = User.query.filter_by(email=DEMO_DRIVER_EMAIL, is_deleted=False).first()
+    if demo_drv_user:
+        demo_emp = Employee.query.filter_by(user_id=demo_drv_user.id, is_deleted=False).first()
+        if demo_emp:
+            ctx.demo_driver = Driver.query.filter_by(
+                employee_id=demo_emp.id, is_deleted=False).first()
+    ctx.driver = ctx.demo_driver or Driver.query.filter_by(
+        is_deleted=False).order_by(Driver.id).first()
     if not ctx.driver:
         ctx.missing.append("driver (no Driver row: run seed_all first)")
     else:
@@ -1069,10 +1134,10 @@ def _seed_supporting(ctx):
 # counts (the same predicates routes.py index() uses, super-admin scope).
 # ---------------------------------------------------------------------------
 
-def _measure_pack(ctx):
+def _measure_pack(ctx, on_date=None):
     """Count the rows this pack owns, per item key."""
     ships = _pack_shipments()
-    today, today_start, tomorrow_start = _today_window()
+    today, today_start, tomorrow_start = _today_window(on_date)
     by_status = {}
     for s in ships:
         by_status[s.shipment_status] = by_status.get(s.shipment_status, 0) + 1
@@ -1205,6 +1270,79 @@ def _measure_pack(ctx):
         .count()
     )
     ops_ok = scans >= 2 and transfers >= 1 and pickups >= 2 and notifications >= 2
+
+    # --- Freshness / richness (same predicates the dashboards use) ---
+    bookings_today = sum(1 for s in ships if today_start <= s.booked_at < tomorrow_start)
+    # main routes: last7 = booked_at >= now - 7 days. Measured from the
+    # end of the anchor day so a simulated on_date is deterministic.
+    bookings_last_7d = sum(
+        1 for s in ships
+        if tomorrow_start - timedelta(days=7) <= s.booked_at < tomorrow_start
+    )
+    revenue_today_paisa = sum(
+        pmt.amount_paisa for pmt in
+        Payment.query.join(Invoice, Payment.invoice_id == Invoice.id)
+        .join(Shipment, Invoice.shipment_id == Shipment.id)
+        .filter(Shipment.tracking_number.like(TRACKING_PREFIX + "%"),
+                Payment.payment_status == "SETTLED",
+                Payment.paid_at >= today_start, Payment.paid_at < tomorrow_start,
+                Payment.is_deleted == False).all()
+    )
+    cod_today_paisa = sum(
+        c.amount_paisa for c in
+        CodCollection.query.join(Shipment, CodCollection.shipment_id == Shipment.id)
+        .filter(Shipment.tracking_number.like(TRACKING_PREFIX + "%"),
+                CodCollection.collection_status == "COLLECTED",
+                CodCollection.collected_at >= today_start,
+                CodCollection.collected_at < tomorrow_start,
+                CodCollection.is_deleted == False).all()
+    )
+    cust = ctx.demo_customer
+    cust_ships = [s for s in ships if cust and s.customer_id == cust.id]
+    cust_unpaid = 0
+    cust_tickets = 0
+    cust_addresses = 0
+    if cust:
+        cust_unpaid = sum(
+            1 for inv in Invoice.query.filter_by(
+                customer_id=cust.id, invoice_status="ISSUED", is_deleted=False).all()
+            if inv.invoice_number.startswith(INVOICE_PREFIX) and inv.amount_due_paisa > 0
+        )
+        cust_tickets = SupportTicket.query.filter(
+            SupportTicket.ticket_number.like(TICKET_PREFIX + "%"),
+            SupportTicket.customer_id == cust.id,
+            SupportTicket.is_deleted == False).count()
+        cust_addresses = CustomerAddress.query.filter_by(
+            customer_id=cust.id, is_deleted=False).count()
+    drv = ctx.demo_driver
+    stops_today = driver_delivered = driver_handovers = 0
+    if drv:
+        drv_routes = Route.query.filter(
+            Route.route_code.like(ROUTE_PREFIX + "%"),
+            Route.driver_id == drv.id, Route.is_deleted == False).all()
+        today_ids = [r.id for r in drv_routes if r.route_date == today]
+        all_ids = [r.id for r in drv_routes]
+        if today_ids:  # today_service: open stops on today's routes
+            stops_today = RouteStop.query.filter(
+                RouteStop.route_id.in_(today_ids),
+                RouteStop.completed_at.is_(None),
+                RouteStop.is_deleted == False).count()
+        if all_ids:  # driver dashboard scope: shipments on my route stops
+            stop_ship_ids = {st.shipment_id for st in RouteStop.query.filter(
+                RouteStop.route_id.in_(all_ids), RouteStop.is_deleted == False).all()}
+            driver_delivered = sum(
+                1 for s in ships
+                if s.id in stop_ship_ids and s.shipment_status == "DELIVERED")
+        driver_handovers = CodHandover.query.filter(
+            CodHandover.handover_number.like(HANDOVER_PREFIX + "%"),
+            CodHandover.driver_id == drv.id,
+            CodHandover.handover_status == "PENDING_APPROVAL",
+            CodHandover.is_deleted == False).count()
+    routes_with_stops = 0
+    for r in Route.query.filter(Route.route_code.like(ROUTE_PREFIX + "%"),
+                                Route.is_deleted == False).all():
+        if RouteStop.query.filter_by(route_id=r.id, is_deleted=False).count():
+            routes_with_stops += 1
     return {
         "shipments_booked": sum(by_status.get(s, 0) for s in ("BOOKED", "PICKUP_ASSIGNED", "PICKED_UP")),
         "shipments_in_transit": sum(by_status.get(s, 0) for s in ("IN_TRANSIT", "OUT_FOR_DELIVERY", "AT_DESTINATION_HUB")),
@@ -1224,6 +1362,24 @@ def _measure_pack(ctx):
         "cash_in_hand": cash,
         "invoices": invoices,
         "ops_supporting": 1 if ops_ok else 0,
+        "bookings_today": bookings_today,
+        "bookings_last_7d": bookings_last_7d,
+        "revenue_today_paisa": revenue_today_paisa,
+        "cod_today_paisa": cod_today_paisa,
+        "demo_customer_parcels": len(cust_ships),
+        "demo_customer_in_progress": sum(
+            1 for s in cust_ships if s.shipment_status in (
+                "PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY",
+                "AT_ORIGIN_HUB", "AT_DESTINATION_HUB")),
+        "demo_customer_delivered": sum(
+            1 for s in cust_ships if s.shipment_status == "DELIVERED"),
+        "demo_customer_unpaid": cust_unpaid,
+        "demo_customer_tickets": cust_tickets,
+        "demo_customer_address": cust_addresses,
+        "driver_stops_today": stops_today,
+        "driver_delivered": driver_delivered,
+        "driver_handovers_pending": driver_handovers,
+        "demo_routes_with_stops": routes_with_stops,
         "_ops_detail": f"scans={scans} transfers={transfers} pickups={pickups} notifications={notifications}",
         "_shipments_total": len(ships),
     }
@@ -1338,7 +1494,10 @@ def _build_items(measured, created, errors, dry_run=False):
             detail = f"found {found} (min {minimum})"
             failures.append(key)
         error = errors.get(key)
-        if error:
+        if status == "FAIL" and not error:
+            error = (f"only {found} found, minimum {minimum} — run the "
+                     "daily demo refresh (deploy-init / refresh-dashboard-demo)")
+        if error and errors.get(key):
             detail += f" — {error}" if status == "FAIL" else f" (note: {error})"
         if key == "ops_supporting" and measured.get("_ops_detail"):
             detail += f" [{measured['_ops_detail']}]"
@@ -1365,7 +1524,7 @@ def verify_dashboard_demo():
     items = []
     failures = []
     for key, label, minimum in ITEM_DEFS:
-        if key in ("invoices", "ops_supporting"):
+        if key in PACK_SCOPED_KEYS:
             found = pack.get(key, 0)
             detail = f"pack found {found} (min {minimum})"
             if key == "ops_supporting" and pack.get("_ops_detail"):
@@ -1379,6 +1538,10 @@ def verify_dashboard_demo():
             status = "FAIL"
             failures.append(key)
         error = errors.get(key)
+        if status == "FAIL" and not error:
+            error = (f"only {found} found, minimum {minimum} — the demo pack "
+                     "is stale or unlinked; a deploy-init restart or "
+                     "'refresh-dashboard-demo --confirm' re-dates it")
         items.append(_item(key, label, minimum, created=0, found=found,
                            status=status, detail=detail,
                            error=error if status == "FAIL" else None))
@@ -1445,6 +1608,19 @@ def seed_dashboard_demo(dry_run=False):
             for key in keys:
                 ctx.fail(key, f"section {fn.__name__} raised: {exc}")
 
+    # Freshness: seeding is create-only, so on a database seeded days ago
+    # the rows above still carry old dates (and, on the live DB, the wrong
+    # customer). Re-date/repair the known demo rows once per day. This runs
+    # wherever the pack is seeded -- deploy-init's viva branch and the
+    # explicit CLI command -- and nowhere else.
+    refresh = _refresh_pack(ctx, date.today())
+    if refresh["errors"]:
+        for key in PACK_SCOPED_KEYS:
+            ctx.fail(key, "demo refresh: " + "; ".join(refresh["errors"]))
+    ctx.notes.append(
+        f"demo refresh {refresh['status']} for {refresh['refreshed_for']}"
+        + (f" (touched {refresh['touched']})" if refresh["touched"] else ""))
+
     measured = _measure_pack(ctx)
     items, failures = _build_items(measured, ctx.created, ctx.errors)
     # Rows created, per-item sum (a COD collection feeds both the
@@ -1492,5 +1668,396 @@ def seed_dashboard_demo(dry_run=False):
         "driver_email": driver_email,
         "notes": list(ctx.notes) + (["marker_error: " + marker_error] if marker_error else []),
         "marker_error": marker_error,
+        "refresh": refresh,
     }
     return result, created_total
+
+
+# ---------------------------------------------------------------------------
+# Daily demo refresh: keep the study/viva demo looking current.
+#
+# The pack is seeded relative to "today", but seeding is create-only, so a
+# week later every today/this-week panel reads zero (live, 11 Dec: revenue
+# today Rs. 0, COD today Rs. 0, bookings -100% vs last week, driver stops
+# today 0). This refresh RE-DATES and REPAIRS the same known demo rows
+# relative to the current day instead of creating new ones:
+#
+# - Scope is an allow-list of demo keys only: SC-DASH-01..15 shipments and
+#   the rows the seeder made for them (INV-DASH-*, PAY-DASH-*, RF-DASH-*,
+#   HO-DASH-*, TKT-DASH-*, ROUTE-DASH-*, DASH-* vehicles, plus the pack's
+#   history/tracking/scan/transfer/pickup/notification/attempt rows,
+#   matched by their demo markers where a marker exists). A row without a
+#   demo key is never read for writing, so real bookings, customers and
+#   routes (including an unidentifiable "route 1") are untouched.
+# - Once per day: AppSetting DASHBOARD_DEMO_REFRESH_V1 records the date the
+#   pack was last anchored to. A second restart the same day is a no-op,
+#   and because rows move instead of multiplying there is no bloat.
+# - Ownership is repaired to the exact demo logins (customer@ / driver1@)
+#   when those logins exist; without them nothing is reassigned to some
+#   other (possibly real) customer or driver, and the checks FAIL loudly.
+# - Known demo rows are restored to their spec state, so a parcel
+#   delivered or a handover approved during a viva demo is back in place
+#   the next day. Rows a user *added* during the demo (an extra attempt,
+#   a new payment) are not demo-keyed and are left alone.
+# - Dates use date.today() with fixed morning times, exactly like the
+#   dashboard windows (main routes index(): today_start from date.today();
+#   the booking charts use utcnow().date() -- identical on the UTC deploy
+#   host). A demo parcel can therefore be stamped a few hours "ahead" of
+#   the clock on an early-morning restart; every panel still counts it.
+# ---------------------------------------------------------------------------
+
+def _at(day, hour, minute=0):
+    return datetime.combine(day, time(hour, minute))
+
+
+def _collection_day(spec, today):
+    """Day a spec's COD was collected (= its delivery day), or None."""
+    mode = spec.get("collection")
+    if not mode:
+        return None
+    if mode == "COLLECTED_TODAY":
+        return today
+    if mode == "REMITTED" or spec["ref"] == "13":
+        return today - timedelta(days=2)
+    return today - timedelta(days=1)  # SUBMITTED 14/15, delivered yesterday
+
+
+def _refresh_marker_date():
+    marker = AppSetting.query.filter_by(
+        setting_key=REFRESH_MARKER_KEY, is_deleted=False).first()
+    if not marker:
+        return None, None
+    try:
+        return marker, date.fromisoformat(json.loads(marker.value_json)["refreshed_for"])
+    except (ValueError, KeyError, TypeError):
+        return marker, None  # unreadable marker: refresh again, never skip
+
+
+def _refresh_pack(ctx, today, force=False):
+    """Re-date/repair the demo pack relative to ``today``. Returns a report
+    dict; raises nothing -- problems land in report["errors"]."""
+    report = {"status": "skipped", "refreshed_for": today.isoformat(),
+              "touched": {}, "errors": [], "notes": []}
+    marker, marker_date = _refresh_marker_date()
+    if marker_date == today and not force:
+        report["notes"].append(f"already refreshed for {today.isoformat()} (once per day)")
+        return report
+    ships = {s.tracking_number: s for s in _pack_shipments()}
+    if not ships:
+        report["status"] = "partial_failure"
+        report["errors"].append("no SC-DASH-* shipments to refresh (seed first)")
+        return report
+    cust, drv = ctx.demo_customer, ctx.demo_driver
+    if not cust:
+        report["errors"].append(
+            f"demo customer login {DEMO_CUSTOMER_EMAIL} has no Customer row; "
+            "ownership left as-is (never reassigned to another customer)")
+    if not drv:
+        report["errors"].append(
+            f"demo driver login {DEMO_DRIVER_EMAIL} has no Driver row; "
+            "driver linkage left as-is")
+    touched = report["touched"]
+
+    def bump(kind, n=1):
+        touched[kind] = touched.get(kind, 0) + n
+
+    try:
+        for idx, spec in enumerate(SHIPMENT_SPECS, start=1):
+            s = ships.get(_tracking(spec["ref"]))
+            if not s:
+                report["errors"].append(f"{_tracking(spec['ref'])} missing; seed could not create it")
+                continue
+            booked_day = today - timedelta(days=spec["booked_days_ago"])
+            booked_at = _at(booked_day, 9)
+            coll_day = _collection_day(spec, today)
+            delivered_at = _at(coll_day, 11) if coll_day else None
+            failed_at = _at(today - timedelta(days=1), 15)
+            current_at = (delivered_at if spec["status"] == "DELIVERED" and delivered_at
+                          else failed_at if spec["status"] == "DELIVERY_FAILED"
+                          else booked_at + timedelta(hours=2))
+            s.booked_at = booked_at
+            s.shipment_status = spec["status"]
+            s.promised_delivery_date = today + timedelta(days=spec["promised_offset"])
+            s.reschedule_status = None
+            if cust:
+                s.customer_id = cust.id
+            bump("shipments")
+            if cust:
+                for addr in ShipmentAddress.query.filter_by(
+                        shipment_id=s.id, address_role="SENDER", is_deleted=False).all():
+                    addr.person_name = cust.full_name
+            for h in ShipmentStatusHistory.query.filter_by(
+                    shipment_id=s.id, is_deleted=False).all():
+                if h.reason == "Booked at counter":
+                    h.changed_at = booked_at
+                    bump("status_history")
+                elif (h.reason or "").startswith("Demo pack:"):
+                    h.changed_at = current_at
+                    h.new_status = spec["status"]
+                    bump("status_history")
+            for ev in TrackingEvent.query.filter_by(shipment_id=s.id, is_deleted=False).all():
+                if (ev.public_message or "").startswith("Demo parcel "):
+                    ev.occurred_at = current_at
+                    ev.event_code = spec["status"]
+                    bump("tracking_events")
+            # Delivery attempt / proof / exception: the pack made exactly
+            # one attempt for delivered/failed specs; repair the earliest.
+            if spec["status"] in ("DELIVERED", "DELIVERY_FAILED"):
+                attempt = (DeliveryAttempt.query.filter_by(shipment_id=s.id, is_deleted=False)
+                           .order_by(DeliveryAttempt.id).first())
+                if attempt:
+                    attempt.attempted_at = delivered_at or failed_at
+                    attempt.outcome = "SUCCESS" if spec["status"] == "DELIVERED" else "FAILED"
+                    if drv:
+                        attempt.driver_id = drv.id
+                    bump("delivery_attempts")
+                    for proof in DeliveryProof.query.filter_by(
+                            delivery_attempt_id=attempt.id, is_deleted=False).all():
+                        proof.delivered_at = attempt.attempted_at
+                        bump("delivery_proofs")
+                    for exc in DeliveryException.query.filter_by(
+                            delivery_attempt_id=attempt.id, is_deleted=False).all():
+                        exc.opened_at = attempt.attempted_at
+                        exc.resolved_at = None
+                        bump("delivery_exceptions")
+            invoice = Invoice.query.filter_by(
+                invoice_number=INVOICE_PREFIX + f"{idx:04d}", is_deleted=False).first()
+            if invoice:
+                invoice.shipment_id = s.id
+                if cust:
+                    invoice.customer_id = cust.id
+                invoice.issued_at = booked_at
+                invoice.due_at = booked_at + timedelta(days=7)
+                invoice.invoice_status = "PAID" if spec.get("paid_days_ago") is not None else "ISSUED"
+                bump("invoices")
+                if spec.get("paid_days_ago") is not None:
+                    pay = Payment.query.filter_by(
+                        reference_code=f"PAY-DASH-{idx:04d}", is_deleted=False).first()
+                    if pay:
+                        pay.invoice_id = invoice.id
+                        pay.paid_at = _at(today - timedelta(days=spec["paid_days_ago"]), 10)
+                        pay.payment_status = "SETTLED"
+                        bump("payments")
+                        refund = Refund.query.filter_by(
+                            reference_code=f"RF-DASH-{spec['ref']}", is_deleted=False).first()
+                        if refund:
+                            refund.payment_id = pay.id
+                            refund.refund_status = "PENDING"
+                            refund.processed_at = None
+                            refund.requested_at = min(_at(today, 9), pay.paid_at + timedelta(days=1))
+                            bump("refunds")
+            if coll_day:
+                coll = (CodCollection.query.filter_by(shipment_id=s.id, is_deleted=False)
+                        .order_by(CodCollection.id).first())
+                if coll:
+                    coll.collected_at = delivered_at
+                    coll.collection_status = {"COLLECTED_TODAY": "COLLECTED",
+                                              "REMITTED": "REMITTED"}.get(
+                                                  spec["collection"], "SUBMITTED")
+                    if drv:
+                        coll.collected_by_driver_id = drv.id
+                    bump("cod_collections")
+                    for remit in CodRemittance.query.filter_by(
+                            cod_collection_id=coll.id, is_deleted=False).all():
+                        if (remit.reference_code or "").startswith("REMIT-DASH-"):
+                            remit.remitted_at = delivered_at + timedelta(hours=2)
+                            remit.remittance_status = "COMPLETED"
+                            bump("cod_remittances")
+            for scan in ShipmentScan.query.filter_by(shipment_id=s.id, is_deleted=False).all():
+                if (scan.notes or "").startswith("Demo pack scan"):
+                    scan.scanned_at = booked_at + timedelta(hours=6)
+                    bump("scans")
+            if spec.get("transfer"):
+                tr = (HubTransfer.query.filter_by(shipment_id=s.id, is_deleted=False)
+                      .order_by(HubTransfer.id).first())
+                if tr:
+                    tr.departed_at = booked_at + timedelta(hours=12)
+                    tr.transfer_status = spec["transfer"][2]
+                    tr.received_at = (booked_at + timedelta(days=1)
+                                      if spec["transfer"][2] == "RECEIVED" else None)
+                    bump("hub_transfers")
+            for pk in PickupRequest.query.filter_by(shipment_id=s.id, is_deleted=False).all():
+                if (pk.notes or "").startswith("Demo pack pickup"):
+                    pk.requested_start, pk.requested_end = _at(today, 9), _at(today, 12)
+                    pk.created_at = _at(today, 8, 30)  # booking agent "pickups today" reads created_at
+                    pk.pickup_status = "PENDING"
+                    bump("pickup_requests")
+            for n in Notification.query.filter_by(shipment_id=s.id, is_deleted=False).all():
+                if n.subject == f"Parcel {s.tracking_number} has been delivered":
+                    stamp = (delivered_at or _at(today, 11)) + timedelta(minutes=5)
+                    n.created_for_event_at = n.sent_at = stamp
+                    n.delivery_status = "SENT"
+                    if cust:
+                        n.customer_id = cust.id
+                        n.recipient = cust.email or DEMO_CUSTOMER_EMAIL
+                    bump("notifications")
+
+        for hspec in HANDOVER_SPECS:
+            ho = CodHandover.query.filter_by(
+                handover_number=hspec["number"], is_deleted=False).first()
+            spec = next(x for x in SHIPMENT_SPECS if x["ref"] == hspec["shipment_ref"])
+            if not ho:
+                continue
+            day = _collection_day(spec, today)
+            ho.transferred_at = ho.submitted_at = _at(day, 17)
+            ho.handover_status = "PENDING_APPROVAL"
+            ho.decided_at = ho.decided_by_employee_id = ho.decision_note = None
+            ho.received_amount_paisa = None
+            if drv:
+                ho.driver_id = drv.id
+                if drv.employee:
+                    ho.branch_id = drv.employee.primary_branch_id
+            bump("cod_handovers")
+
+        for tspec in TICKET_SPECS:
+            t = SupportTicket.query.filter_by(
+                ticket_number=tspec["number"], is_deleted=False).first()
+            if not t:
+                continue
+            opened = _at(today - timedelta(days=tspec["opened_days_ago"]), 10)
+            t.opened_at = opened
+            t.ticket_status = tspec["status"]
+            t.closed_at = opened + timedelta(days=1) if tspec["status"] == "RESOLVED" else None
+            ship = ships.get(_tracking(tspec["shipment_ref"]))
+            if ship:
+                t.shipment_id = ship.id
+            if cust:
+                t.customer_id = cust.id
+            bump("tickets")
+            for i, msg in enumerate(TicketMessage.query.filter_by(
+                    ticket_id=t.id, is_deleted=False).order_by(TicketMessage.id).all()):
+                msg.posted_at = opened + timedelta(hours=i)
+                if cust and msg.sender_customer_id:
+                    msg.sender_customer_id = cust.id
+                    msg.sender_user_id = cust.user_id
+                bump("ticket_messages")
+
+        for vspec in VEHICLE_SPECS:
+            v = Vehicle.query.filter_by(plate_number=vspec["plate"], is_deleted=False).first()
+            if v:
+                v.service_due_on = today + timedelta(days=120)
+                bump("vehicles")
+
+        for rspec in ROUTE_SPECS:
+            r = Route.query.filter_by(route_code=rspec["code"], is_deleted=False).first()
+            if not r:
+                report["errors"].append(f"{rspec['code']} missing; seed could not create it")
+                continue
+            r.route_date = today + timedelta(days=rspec["date_offset"])
+            r.route_status = rspec["status"]
+            if drv:
+                r.driver_id = drv.id
+            bump("routes")
+            for va in VehicleAssignment.query.filter_by(route_id=r.id, is_deleted=False).all():
+                if drv:
+                    va.driver_id = drv.id
+                va.assigned_at = _at(r.route_date, 8)
+                va.released_at = _at(r.route_date, 18) if rspec["status"] == "COMPLETED" else None
+            # Repair stops: recreate a spec stop that was deleted in a demo,
+            # never invent stops on a route that is not ROUTE-DASH-*.
+            for ref, stop_type, seq in rspec["stops"]:
+                ship = ships.get(_tracking(ref))
+                if not ship:
+                    continue
+                # Unique(route, sequence) spans soft-deleted rows too, so a
+                # demo-deleted stop must be restored, never re-inserted.
+                stop = RouteStop.query.filter_by(
+                    route_id=r.id, shipment_id=ship.id).first()
+                if stop and stop.is_deleted:
+                    stop.is_deleted = False
+                    stop.status = "ACTIVE"
+                    stop.deleted_at = stop.deleted_by = None
+                    report["notes"].append(f"restored deleted stop {_tracking(ref)} on {rspec['code']}")
+                if not stop:
+                    clash = RouteStop.query.filter_by(
+                        route_id=r.id, stop_sequence=seq).first()
+                    if clash:
+                        report["errors"].append(
+                            f"{rspec['code']} stop {seq} is taken by another parcel; "
+                            f"{_tracking(ref)} stop not recreated")
+                        continue
+                    stop = RouteStop(route_id=r.id, shipment_id=ship.id,
+                                     stop_sequence=seq, stop_type=stop_type,
+                                     created_by=ctx.admin_user.id if ctx.admin_user else None)
+                    db.session.add(stop)
+                    db.session.flush()
+                    report["notes"].append(f"recreated missing stop {_tracking(ref)} on {rspec['code']}")
+                stop.stop_type = stop_type
+                stop.scheduled_at = _at(r.route_date, 9 + seq)
+                spec = next(x for x in SHIPMENT_SPECS if x["ref"] == ref)
+                coll_day = _collection_day(spec, today)
+                stop.completed_at = (_at(coll_day, 11)
+                                     if rspec["status"] == "COMPLETED" and coll_day else None)
+                bump("route_stops")
+
+        if cust and not CustomerAddress.query.filter_by(
+                customer_id=cust.id, is_deleted=False).first():
+            zone = ctx.zones.get("Lahore")
+            if zone:
+                db.session.add(CustomerAddress(
+                    customer_id=cust.id, zone_id=zone.id, label="Main Office",
+                    line1="88 Main Boulevard, Gulberg III", city="Lahore",
+                    postal_code="54000",
+                    created_by=ctx.admin_user.id if ctx.admin_user else None))
+                bump("customer_addresses")
+                report["notes"].append("created the demo customer's saved address")
+            else:
+                report["errors"].append("no Lahore service zone for the demo customer's address")
+
+        if report["errors"]:
+            # Do not advance the once-per-day marker on a partial refresh:
+            # the next restart must retry (e.g. once a missing demo login
+            # or route exists), not skip for the rest of the day.
+            report["notes"].append("refresh marker not advanced; next run will retry")
+        else:
+            payload = json.dumps({
+                "refreshed_for": today.isoformat(),
+                "touched": touched,
+                "customer": DEMO_CUSTOMER_EMAIL if cust else None,
+                "driver": DEMO_DRIVER_EMAIL if drv else None,
+                "errors": [],
+            })
+            if marker:
+                marker.value_json = payload
+            else:
+                db.session.add(AppSetting(
+                    setting_key=REFRESH_MARKER_KEY, value_json=payload,
+                    description="Date the dashboard demo pack was last re-dated to (once per day)"))
+        db.session.commit()
+        report["status"] = "partial_failure" if report["errors"] else "refreshed"
+    except Exception as exc:  # noqa: BLE001 - one transaction: all or nothing, loud
+        db.session.rollback()
+        report["status"] = "partial_failure"
+        report["errors"].append(f"refresh rolled back: {exc}")
+    return report
+
+
+def refresh_dashboard_demo(on_date=None, force=False):
+    """Re-date/repair the seeded demo pack for ``on_date`` (default today).
+
+    Returns the same structured PASS/FAIL result shape as the seeder, with
+    the refresh report under ``result["refresh"]``. Same-day calls without
+    ``force`` are no-ops (once-per-day marker) but still re-verify counts.
+    """
+    today = on_date or date.today()
+    ctx = _resolve_prereqs()
+    report = _refresh_pack(ctx, today, force=force)
+    errors = {}
+    if report["errors"]:
+        for key in PACK_SCOPED_KEYS:
+            errors[key] = "; ".join(report["errors"])
+    measured = _measure_pack(ctx, on_date=today)
+    items, failures = _build_items(measured, {}, errors)
+    return {
+        "status": "partial_failure" if failures or report["errors"] else report["status"],
+        "message": (f"Demo refresh {report['status']} for {today.isoformat()}"
+                    + (f"; FAILED: {', '.join(failures)}" if failures else "")
+                    + (f"; errors: {'; '.join(report['errors'])}" if report["errors"] else "")),
+        "items": items,
+        "failures": failures,
+        "refresh": report,
+        "driver_email": (ctx.driver.employee.user.email
+                         if ctx.driver and ctx.driver.employee and ctx.driver.employee.user
+                         else None),
+        "notes": list(ctx.missing) + report["notes"],
+    }

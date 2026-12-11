@@ -1,7 +1,7 @@
 """Branch and role scoping helpers for multi-branch isolation."""
 from flask import abort
 from flask_login import current_user
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from app.extensions import db
 
 
@@ -103,5 +103,86 @@ def scope_customers(query):
         or_(
             Customer.id.in_(ship_cust_ids),
             Customer.created_by.in_(staff_user_ids),
+        )
+    )
+
+
+def scope_tickets(query):
+    """Scope a SupportTicket query to what the current user may see.
+
+    - Super Admin: everything.
+    - Customer: only their own tickets.
+    - Driver: only tickets on shipments on their own (non-deleted) routes,
+      matching the support list/detail convention.
+    - Branch staff (incl. Branch Manager): tickets whose shipment touches
+      one of their branches (origin OR destination, the shipment
+      convention). A ticket has no branch column of its own, so a
+      shipment-less ("general") ticket is in scope only when it is linked
+      to the branch another way: its customer is a branch customer
+      (scope_customers: a shipment touching the branch, or created by
+      branch staff) or it is assigned to a branch employee. Unlinked
+      general tickets stay Super-Admin-only instead of leaking into every
+      branch dashboard. Staff with no branch see nothing.
+    """
+    from app.models.support import SupportTicket
+
+    if not current_user.is_authenticated:
+        return query.filter(db.false())
+    if is_super():
+        return query
+    if current_user.has_role("CUSTOMER"):
+        cid = current_user.customer.id if getattr(current_user, "customer", None) else -1
+        return query.filter(SupportTicket.customer_id == cid)
+    if current_user.has_role("DRIVER"):
+        from app.models.dispatch import Route, RouteStop
+
+        emp = getattr(current_user, "employee", None)
+        driver = emp.driver_profile if emp else None
+        if not driver:
+            return query.filter(db.false())
+        route_ship_ids = (
+            db.session.query(RouteStop.shipment_id)
+            .join(Route, RouteStop.route_id == Route.id)
+            .filter(
+                Route.driver_id == driver.id,
+                Route.is_deleted == False,
+                RouteStop.is_deleted == False,
+            )
+        )
+        return query.filter(SupportTicket.shipment_id.in_(route_ship_ids))
+
+    ids = my_branch_ids()
+    if not ids:
+        return query.filter(db.false())
+
+    from app.models.catalog import Customer
+    from app.models.organization import Employee, EmployeeBranch
+    from app.models.shipments import Shipment
+
+    branch_customer_ids = scope_customers(
+        Customer.query.filter(Customer.is_deleted == False)
+    ).with_entities(Customer.id)
+    branch_employee_ids = (
+        db.session.query(Employee.id)
+        .outerjoin(
+            EmployeeBranch,
+            (EmployeeBranch.employee_id == Employee.id) & (EmployeeBranch.is_deleted == False),
+        )
+        .filter(
+            Employee.is_deleted == False,
+            or_(Employee.primary_branch_id.in_(ids), EmployeeBranch.branch_id.in_(ids)),
+        )
+    )
+    return query.outerjoin(Shipment, SupportTicket.shipment_id == Shipment.id).filter(
+        or_(
+            Shipment.origin_branch_id.in_(ids),
+            Shipment.destination_branch_id.in_(ids),
+            and_(
+                SupportTicket.shipment_id.is_(None),
+                or_(
+                    SupportTicket.customer_id.in_(branch_customer_ids),
+                    SupportTicket.assigned_employee_id.in_(branch_employee_ids),
+                ),
+            ),
         )
     )

@@ -120,7 +120,7 @@
   <!-- Recent shipments + branch on-time rate -->
   <div class="row g-3 mb-3">
     <div class="col-xl-7"><section class="panel h-100 mb-0">
-      <div class="panel-head"><div><h2>Recent shipments</h2><div class="panel-sub">Latest across all branches</div></div><a href="{{ url_for('shipments.index') }}" class="small text-decoration-none fw-semibold">View all &rarr;</a></div>
+      <div class="panel-head"><div><h2>Recent shipments</h2><div class="panel-sub">{% if branch_name and branch_name != 'All branches' %}Latest in {{ branch_name }}{% else %}Latest across all branches{% endif %}</div></div><a href="{{ url_for('shipments.index') }}" class="small text-decoration-none fw-semibold">View all &rarr;</a></div>
       <div class="table-responsive">
         <table class="table table-clean mb-0">
           <thead><tr><th>Tracking</th><th>Customer</th><th>Route</th><th>Status</th><th class="text-end">Charge</th></tr></thead>

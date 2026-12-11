@@ -8,7 +8,7 @@ from app.models.dispatch import Driver, HubTransfer, Route, RouteStop, Vehicle
 from app.models.finance import CodCollection, CodHandover, Invoice, Refund
 from app.models.shipments import PickupRequest, Shipment
 from app.models.support import CustomerFeedback, SupportTicket
-from app.security.scope import is_super, my_branch_ids, scope_by_branch, scope_customers
+from app.security.scope import is_super, my_branch_ids, scope_by_branch, scope_customers, scope_tickets
 
 
 def _item(label, count, endpoint, tone="ok", **kw):
@@ -257,22 +257,12 @@ def build_today(user, employee=None, driver=None, customer=None):
 
     if user.has_role("SUPPORT_AGENT"):
         emp_id = employee.id if employee else -1
-        ids = my_branch_ids()
-        base_t = SupportTicket.query.filter(
-            SupportTicket.ticket_status.in_(["OPEN", "IN_PROGRESS"]),
-            SupportTicket.is_deleted == False,
+        base_t = scope_tickets(
+            SupportTicket.query.filter(
+                SupportTicket.ticket_status.in_(["OPEN", "IN_PROGRESS"]),
+                SupportTicket.is_deleted == False,
+            )
         )
-        if ids is not None:
-            if not ids:
-                base_t = base_t.filter(SupportTicket.shipment_id == None)
-            else:
-                base_t = base_t.outerjoin(Shipment, SupportTicket.shipment_id == Shipment.id).filter(
-                    or_(
-                        Shipment.origin_branch_id.in_(ids),
-                        Shipment.destination_branch_id.in_(ids),
-                        SupportTicket.shipment_id == None,
-                    )
-                )
         mine = base_t.filter(SupportTicket.assigned_employee_id == emp_id).count()
         high = base_t.filter(SupportTicket.priority.in_(["HIGH", "URGENT"])).count()
         overdue_4h = base_t.filter(SupportTicket.opened_at < now - timedelta(hours=4)).count()

@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from flask import render_template, redirect, url_for, flash, request, abort, Response
 from flask_login import login_required, current_user
 from sqlalchemy import func, or_
+from sqlalchemy.orm import joinedload, selectinload
 from app.extensions import db
 from app.blueprints.finance import finance_bp
 from app.security.rbac import roles_required
@@ -45,6 +46,66 @@ def _visible_invoices_query():
         cid = current_user.customer.id if current_user.customer else -1
         return q.filter(Invoice.customer_id == cid)
     return scope_by_branch(q, Shipment.origin_branch_id, Shipment.destination_branch_id)
+
+
+def _invoice_load_options(items=False, shipment_details=False, payment_staff=False):
+    """Eager loads for invoice pages, exports and printouts.
+
+    The money properties on ``Invoice`` (``total_received_paisa``,
+    ``total_refunded_paisa``, ``total_paid_paisa``, ``amount_due_paisa``)
+    walk ``payments`` and then each payment's ``refunds`` in Python, and the
+    templates/CSV also read ``customer`` and ``shipment`` per row. Lazy
+    loading therefore costs roughly four extra queries per invoice (259
+    statements for a 65-invoice list, 369 for a 60-invoice bulk print).
+    ``joinedload`` folds the many-to-ones into the invoice query itself and
+    ``selectinload`` fetches all payments, then all their refunds, in one
+    ``IN`` query each, so the cost no longer grows with the row count. The
+    properties themselves are untouched, so every total is computed exactly
+    as before. Apply these to the query that loads the invoices, never to a
+    ``count()``/aggregate query.
+    """
+    options = [
+        joinedload(Invoice.customer),
+        joinedload(Invoice.shipment),
+        selectinload(Invoice.payments).selectinload(Payment.refunds),
+    ]
+    if items:
+        options.append(selectinload(Invoice.items))
+    if shipment_details:
+        # Print/CSV: origin and destination branch city, service name.
+        options += [
+            joinedload(Invoice.shipment).joinedload(Shipment.origin_branch),
+            joinedload(Invoice.shipment).joinedload(Shipment.destination_branch),
+            joinedload(Invoice.shipment).joinedload(Shipment.service_type),
+        ]
+    if payment_staff:
+        # Detail page names the cashier who took each payment.
+        options.append(
+            selectinload(Invoice.payments)
+            .joinedload(Payment.received_by)
+            .joinedload(Employee.user)
+        )
+    return options
+
+
+def _commit_without_expiring():
+    """Commit (the print audit entry) without expiring loaded invoices.
+
+    SQLAlchemy expires every object in the session on commit by default, so
+    the print views were eager-loading their invoices, committing the audit
+    row, and then watching the template lazy-reload each invoice, customer,
+    shipment, item list and payment list one query at a time (253 statements
+    for a 60-invoice bulk print even with eager loading). Nothing is written
+    after this commit in either print view, and the session is removed at
+    the end of the request, so keeping the already-loaded state is safe.
+    The flag is restored either way so no later code inherits it.
+    """
+    session = db.session()
+    session.expire_on_commit = False
+    try:
+        session.commit()
+    finally:
+        session.expire_on_commit = True
 
 
 def _apply_filters(q, args):
@@ -118,7 +179,11 @@ def invoices():
         ).first()
         or (0, 0)
     )
-    invoice_list = filtered_q.order_by(Invoice.issued_at.desc(), Invoice.id.desc()).all()
+    invoice_list = (
+        filtered_q.options(*_invoice_load_options())
+        .order_by(Invoice.issued_at.desc(), Invoice.id.desc())
+        .all()
+    )
     summary = {
         "count": count_val or 0,
         "total_paisa": total_billed or 0,
@@ -145,7 +210,12 @@ def invoices():
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "BRANCH_MANAGER", "CUSTOMER")
 def invoice_detail(invoice_id):
     Invoice.query.filter_by(id=invoice_id, is_deleted=False).first_or_404()
-    invoice = _visible_invoices_query().filter(Invoice.id == invoice_id).first()
+    invoice = (
+        _visible_invoices_query()
+        .options(*_invoice_load_options(items=True, shipment_details=True, payment_staff=True))
+        .filter(Invoice.id == invoice_id)
+        .first()
+    )
     if not invoice:
         abort(403)
 
@@ -173,11 +243,16 @@ def invoice_detail(invoice_id):
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "BRANCH_MANAGER", "CUSTOMER")
 def invoice_print(invoice_id):
     Invoice.query.filter_by(id=invoice_id, is_deleted=False).first_or_404()
-    inv = _visible_invoices_query().filter(Invoice.id == invoice_id).first()
+    inv = (
+        _visible_invoices_query()
+        .options(*_invoice_load_options(items=True, shipment_details=True))
+        .filter(Invoice.id == invoice_id)
+        .first()
+    )
     if not inv:
         abort(403)
     log_audit("INVOICE_PRINTED", "Invoice", inv.id, user_id=current_user.id)
-    db.session.commit()
+    _commit_without_expiring()
     return render_template(
         "finance/invoice_print.html",
         invoices=[inv],
@@ -216,9 +291,13 @@ def invoices_print_bulk():
         }
         return redirect(url_for("finance.invoices", **redirect_params))
 
-    invs = q.order_by(Invoice.issued_at, Invoice.id).all()
+    invs = (
+        q.options(*_invoice_load_options(items=True, shipment_details=True))
+        .order_by(Invoice.issued_at, Invoice.id)
+        .all()
+    )
     log_audit("INVOICES_PRINTED_BULK", "Invoice", invs[0].id if invs else 0, after={"count": len(invs)}, user_id=current_user.id)
-    db.session.commit()
+    _commit_without_expiring()
     return render_template(
         "finance/invoice_print.html",
         invoices=invs,
@@ -231,7 +310,12 @@ def invoices_print_bulk():
 @login_required
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER")
 def invoices_export():
-    invs = _apply_filters(_visible_invoices_query(), request.args).order_by(Invoice.issued_at).all()
+    invs = (
+        _apply_filters(_visible_invoices_query(), request.args)
+        .options(*_invoice_load_options(shipment_details=True))
+        .order_by(Invoice.issued_at)
+        .all()
+    )
 
     def safe(v):
         s = "" if v is None else str(v)
@@ -285,7 +369,12 @@ def customer_statement(customer_id):
         if not (current_user.customer and current_user.customer.id == customer.id):
             abort(403)
     args = request.args.to_dict(flat=True)
-    invs = _apply_filters(_visible_invoices_query().filter(Invoice.customer_id == customer.id), args).order_by(Invoice.issued_at.asc()).all()
+    invs = (
+        _apply_filters(_visible_invoices_query().filter(Invoice.customer_id == customer.id), args)
+        .options(*_invoice_load_options())
+        .order_by(Invoice.issued_at.asc())
+        .all()
+    )
     totals = {
         "billed": sum(i.total_paisa for i in invs),
         "received": sum(i.total_received_paisa for i in invs),
@@ -869,7 +958,7 @@ def invoice_aging():
         Shipment.origin_branch_id,
         Shipment.destination_branch_id,
     )
-    open_invs = q.order_by(Invoice.due_at.asc()).all()
+    open_invs = q.options(*_invoice_load_options()).order_by(Invoice.due_at.asc()).all()
     buckets = {"0_7": [], "8_30": [], "30_plus": [], "current": []}
     totals = {"0_7": 0, "8_30": 0, "30_plus": 0, "current": 0}
     for inv in open_invs:

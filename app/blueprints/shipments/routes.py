@@ -18,6 +18,81 @@ from app.forms.shipment_forms import ShipmentBookingForm, TransitionForm, Pickup
 from app.services.shipment_service import ShipmentService
 from app.services.audit_service import log_audit
 
+
+def _current_driver():
+    emp = getattr(current_user, "employee", None)
+    return emp.driver_profile if emp else None
+
+
+def _driver_shipment_ids(driver, include_cod=False):
+    """Shipment ids a driver is linked to.
+
+    Always: shipments assigned to them (a stop on one of their routes, or
+    a pickup assigned to them). With ``include_cod`` (read-only views
+    only): also shipments whose COD they collected, and shipments in a
+    COD handover they submitted -- /driver/cash links exactly those, and
+    they used to 403 when the driver was no longer (or never) the route
+    driver. Write actions (status transition) must NOT pass include_cod:
+    having collected cash once is not authority to move a parcel.
+    """
+    from app.models.dispatch import Route, RouteStop
+
+    ids = {
+        row[0]
+        for row in db.session.query(RouteStop.shipment_id)
+        .join(Route, RouteStop.route_id == Route.id)
+        .filter(
+            Route.driver_id == driver.id,
+            Route.is_deleted == False,
+            RouteStop.is_deleted == False,
+        )
+        .all()
+    }
+    ids.update(
+        row[0]
+        for row in db.session.query(PickupRequest.shipment_id)
+        .join(PickupAssignment, PickupAssignment.pickup_request_id == PickupRequest.id)
+        .filter(
+            PickupAssignment.driver_id == driver.id,
+            PickupAssignment.is_deleted == False,
+            PickupRequest.is_deleted == False,
+        )
+        .all()
+    )
+    if include_cod:
+        from app.models.finance import CodCollection, CodHandover, CodHandoverItem
+
+        ids.update(
+            row[0]
+            for row in db.session.query(CodCollection.shipment_id)
+            .filter(
+                CodCollection.collected_by_driver_id == driver.id,
+                CodCollection.is_deleted == False,
+            )
+            .all()
+        )
+        ids.update(
+            row[0]
+            for row in db.session.query(CodCollection.shipment_id)
+            .join(CodHandoverItem, CodHandoverItem.cod_collection_id == CodCollection.id)
+            .join(CodHandover, CodHandoverItem.handover_id == CodHandover.id)
+            .filter(
+                CodHandover.driver_id == driver.id,
+                CodHandover.is_deleted == False,
+                CodHandoverItem.is_deleted == False,
+                CodCollection.is_deleted == False,
+            )
+            .all()
+        )
+    return ids
+
+
+def _require_driver_shipment(shipment, include_cod=False):
+    driver = _current_driver()
+    if not driver or shipment.id not in _driver_shipment_ids(driver, include_cod=include_cod):
+        abort(403)
+
+
 @shipments_bp.route("/", methods=["GET"])
 @login_required
 def index():
@@ -32,12 +107,9 @@ def index():
         else:
             query = query.filter(Shipment.id == -1)
     elif current_user.has_role("DRIVER") and not is_super():
-        driver = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee and current_user.employee.driver_profile) else None
+        driver = _current_driver()
         if driver:
-            from app.models.dispatch import Route, RouteStop
-            route_ship_ids = [s[0] for s in db.session.query(RouteStop.shipment_id).join(Route, RouteStop.route_id == Route.id).filter(Route.driver_id == driver.id, RouteStop.is_deleted == False).all()]
-            pickup_ship_ids = [p[0] for p in db.session.query(PickupRequest.shipment_id).join(PickupAssignment, PickupAssignment.pickup_request_id == PickupRequest.id).filter(PickupAssignment.driver_id == driver.id, PickupAssignment.is_deleted == False).all()]
-            all_ids = set(route_ship_ids + pickup_ship_ids)
+            all_ids = _driver_shipment_ids(driver, include_cod=True)
             query = query.filter(Shipment.id.in_(all_ids) if all_ids else Shipment.id == -1)
         else:
             query = query.filter(Shipment.id == -1)
@@ -321,24 +393,7 @@ def show(shipment_id):
         if not (current_user.customer and current_user.customer.id == shipment.customer_id):
             abort(403)
     elif current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
-        driver = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee and current_user.employee.driver_profile) else None
-        if not driver:
-            abort(403)
-        from app.models.dispatch import Route, RouteStop
-        is_assigned = (
-            db.session.query(RouteStop).join(Route, RouteStop.route_id == Route.id).filter(
-                RouteStop.shipment_id == shipment.id,
-                Route.driver_id == driver.id,
-                RouteStop.is_deleted == False
-            ).first() is not None or
-            db.session.query(PickupAssignment).join(PickupRequest, PickupAssignment.pickup_request_id == PickupRequest.id).filter(
-                PickupRequest.shipment_id == shipment.id,
-                PickupAssignment.driver_id == driver.id,
-                PickupAssignment.is_deleted == False
-            ).first() is not None
-        )
-        if not is_assigned:
-            abort(403)
+        _require_driver_shipment(shipment, include_cod=True)
     else:
         require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
@@ -371,24 +426,7 @@ def transition(shipment_id):
 
     # Ownership and assignment checks
     if current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
-        driver = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee and current_user.employee.driver_profile) else None
-        if not driver:
-            abort(403)
-        from app.models.dispatch import Route, RouteStop
-        is_assigned = (
-            db.session.query(RouteStop).join(Route, RouteStop.route_id == Route.id).filter(
-                RouteStop.shipment_id == shipment.id,
-                Route.driver_id == driver.id,
-                RouteStop.is_deleted == False
-            ).first() is not None or
-            db.session.query(PickupAssignment).join(PickupRequest, PickupAssignment.pickup_request_id == PickupRequest.id).filter(
-                PickupRequest.shipment_id == shipment.id,
-                PickupAssignment.driver_id == driver.id,
-                PickupAssignment.is_deleted == False
-            ).first() is not None
-        )
-        if not is_assigned:
-            abort(403)
+        _require_driver_shipment(shipment)
     else:
         require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
@@ -466,24 +504,7 @@ def label(shipment_id):
         if not (current_user.customer and current_user.customer.id == shipment.customer_id):
             abort(403)
     elif current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
-        driver = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee and current_user.employee.driver_profile) else None
-        if not driver:
-            abort(403)
-        from app.models.dispatch import Route, RouteStop
-        is_assigned = (
-            db.session.query(RouteStop).join(Route, RouteStop.route_id == Route.id).filter(
-                RouteStop.shipment_id == shipment.id,
-                Route.driver_id == driver.id,
-                RouteStop.is_deleted == False
-            ).first() is not None or
-            db.session.query(PickupAssignment).join(PickupRequest, PickupAssignment.pickup_request_id == PickupRequest.id).filter(
-                PickupRequest.shipment_id == shipment.id,
-                PickupAssignment.driver_id == driver.id,
-                PickupAssignment.is_deleted == False
-            ).first() is not None
-        )
-        if not is_assigned:
-            abort(403)
+        _require_driver_shipment(shipment, include_cod=True)
     else:
         require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
@@ -502,6 +523,8 @@ def download_document(shipment_id, document_id):
     if current_user.has_role("CUSTOMER") and not is_super():
         if not (current_user.customer and current_user.customer.id == shipment.customer_id):
             abort(403)
+    elif current_user.has_role("DRIVER") and not is_super():
+        _require_driver_shipment(shipment, include_cod=True)
     elif not is_super():
         require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 
@@ -591,9 +614,8 @@ def upload_photo(shipment_id):
 
     shipment = Shipment.query.filter_by(id=shipment_id, is_deleted=False).first_or_404()
     if current_user.has_role("DRIVER") and not is_super():
-        drv = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee) else None
-        if not drv:
-            abort(403)
+        # Write action: assigned shipments only (no COD-only access).
+        _require_driver_shipment(shipment)
     elif not is_super():
         require_any_branch(shipment.origin_branch_id, shipment.destination_branch_id)
 

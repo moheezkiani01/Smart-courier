@@ -8,7 +8,7 @@ from flask_login import login_required, current_user
 from app.extensions import db
 from app.blueprints.support import support_bp
 from app.security.rbac import roles_required
-from app.security.scope import is_super, my_branch_ids, scope_by_branch, scope_customers, require_any_branch
+from app.security.scope import is_super, my_branch_ids, scope_by_branch, scope_customers, scope_tickets, require_any_branch
 from app.models.support import SupportTicket, TicketMessage, Notification, AppSetting, CustomerFeedback, CannedReply
 from app.models.shipments import Shipment
 from app.models.catalog import Customer
@@ -22,27 +22,7 @@ def tickets():
     status_filter = request.args.get("status", "").strip()
     query = SupportTicket.query.filter_by(is_deleted=False)
 
-    if current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN"):
-        if hasattr(current_user, "customer") and current_user.customer:
-            query = query.filter_by(customer_id=current_user.customer.id)
-        else:
-            query = query.filter(SupportTicket.id == -1)
-    elif current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
-        driver = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee and current_user.employee.driver_profile) else None
-        if driver:
-            from app.models.dispatch import Route, RouteStop
-            route_ship_ids = [s[0] for s in db.session.query(RouteStop.shipment_id).join(Route, RouteStop.route_id == Route.id).filter(Route.driver_id == driver.id, RouteStop.is_deleted == False).all()]
-            query = query.filter(SupportTicket.shipment_id.in_(route_ship_ids) if route_ship_ids else SupportTicket.id == -1)
-        else:
-            query = query.filter(SupportTicket.id == -1)
-    elif not is_super():
-        ids = my_branch_ids()
-        if not ids:
-            query = query.filter(SupportTicket.shipment_id == None)
-        else:
-            query = query.outerjoin(Shipment, SupportTicket.shipment_id == Shipment.id).filter(
-                (Shipment.origin_branch_id.in_(ids)) | (Shipment.destination_branch_id.in_(ids)) | (SupportTicket.shipment_id == None)
-            )
+    query = scope_tickets(query)
 
     if q:
         query = query.filter(SupportTicket.ticket_number.contains(q) | SupportTicket.subject.contains(q))
@@ -110,23 +90,10 @@ def ticket_detail(ticket_id):
     ticket = SupportTicket.query.filter_by(id=ticket_id, is_deleted=False).first_or_404()
 
     is_customer = current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN")
-    if is_customer:
-        if not (current_user.customer and current_user.customer.id == ticket.customer_id):
-            abort(403)
-    elif current_user.has_role("DRIVER") and not current_user.has_role("SUPER_ADMIN"):
-        driver = current_user.employee.driver_profile if (hasattr(current_user, "employee") and current_user.employee and current_user.employee.driver_profile) else None
-        if not driver or not ticket.shipment_id:
-            abort(403)
-        from app.models.dispatch import Route, RouteStop
-        is_assigned = db.session.query(RouteStop).join(Route, RouteStop.route_id == Route.id).filter(
-            RouteStop.shipment_id == ticket.shipment_id,
-            Route.driver_id == driver.id,
-            RouteStop.is_deleted == False
-        ).first() is not None
-        if not is_assigned:
-            abort(403)
-    elif ticket.shipment:
-        require_any_branch(ticket.shipment.origin_branch_id, ticket.shipment.destination_branch_id)
+    # Same scope as the list and the dashboard counts (scope_tickets):
+    # a shipment-less ticket is no longer openable by every branch.
+    if not scope_tickets(SupportTicket.query.filter_by(id=ticket.id, is_deleted=False)).first():
+        abort(403)
 
     reply_form = TicketReplyForm()
     if reply_form.validate_on_submit():
@@ -196,14 +163,14 @@ def close_ticket(ticket_id):
 
     # Object-level authorization check
     is_cust = current_user.has_role("CUSTOMER") and not current_user.has_role("SUPER_ADMIN")
-    if is_cust:
-        if not (current_user.customer and current_user.customer.id == ticket.customer_id):
-            abort(403)
-    else:
-        if not (current_user.has_role("SUPER_ADMIN") or current_user.has_role("SUPPORT_AGENT") or current_user.has_role("BRANCH_MANAGER")):
-            abort(403)
-        if ticket.shipment:
-            require_any_branch(ticket.shipment.origin_branch_id, ticket.shipment.destination_branch_id)
+    if not is_cust and not (
+        current_user.has_role("SUPER_ADMIN")
+        or current_user.has_role("SUPPORT_AGENT")
+        or current_user.has_role("BRANCH_MANAGER")
+    ):
+        abort(403)
+    if not scope_tickets(SupportTicket.query.filter_by(id=ticket.id, is_deleted=False)).first():
+        abort(403)
 
     try:
         SupportService.close_ticket(ticket_id=ticket.id, actor_user_id=current_user.id)

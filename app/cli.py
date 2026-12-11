@@ -435,6 +435,37 @@ def register_commands(app):
             )
         click.echo("[+] Dashboard demo check passed: every area is populated.")
 
+    @app.cli.command("refresh-dashboard-demo")
+    @click.option("--confirm", is_flag=True, default=False, help="Confirm re-dating the demo pack to today")
+    @click.option("--force", is_flag=True, default=False, help="Refresh again even if already refreshed today")
+    @with_appcontext
+    def refresh_dashboard_demo_command(confirm, force):
+        """Re-date/repair only the known demo rows (SC-DASH-* etc.) to today.
+
+        Normally automatic: deploy-init's viva branch seeds + refreshes on
+        every restart, once per day. This is the manual equivalent. Prints
+        the per-item PASS/FAIL table and exits non-zero on any failure.
+        """
+        if not confirm:
+            raise click.ClickException(
+                "Demo refresh requires explicit confirmation. "
+                "Run with '--confirm' (it only touches SC-DASH-*/demo-keyed rows)."
+            )
+        from app.services.dashboard_demo_seed_service import (
+            format_report_table,
+            refresh_dashboard_demo,
+        )
+
+        res = refresh_dashboard_demo(force=force)
+        click.echo(format_report_table(res))
+        click.echo(f"Refresh: {res['refresh']}")
+        if res.get("failures") or res["refresh"].get("errors"):
+            raise click.ClickException(
+                f"Dashboard demo refresh FAILED: items={res.get('failures')} "
+                f"errors={res['refresh'].get('errors')}."
+            )
+        click.echo(f"[+] Demo pack current for {res['refresh']['refreshed_for']}.")
+
     @app.cli.command("seed-branch-staff")
     @with_appcontext
     def seed_branch_staff_command():
@@ -486,7 +517,10 @@ def register_commands(app):
                 click.echo("[+] deploy-init: branch staff & Pakistani pack already seeded.")
 
             # Dashboard demo pack: a few real entries in every dashboard
-            # area. Idempotent, so every Render restart is safe. Failures
+            # area, then the once-per-day refresh inside the seeder re-dates
+            # only the demo-keyed rows to today (a pack seeded a week ago
+            # otherwise shows Rs. 0 today / -100% bookings). Viva branch
+            # only, idempotent, so every Render restart is safe. Failures
             # are logged loudly here -- a failed item must never pass
             # unnoticed in the startup logs.
             from app.services.dashboard_demo_seed_service import (
@@ -494,9 +528,10 @@ def register_commands(app):
                 seed_dashboard_demo,
             )
 
-            click.echo("[*] deploy-init: seeding dashboard demo pack...")
+            click.echo("[*] deploy-init: seeding + refreshing dashboard demo pack...")
             demo_res, demo_created = seed_dashboard_demo()
             click.echo(format_report_table(demo_res))
+            click.echo(f"[*] deploy-init: demo refresh {demo_res.get('refresh')}")
             if demo_res.get("failures"):
                 click.echo(
                     "!!! WARNING: dashboard demo seed FAILED for "

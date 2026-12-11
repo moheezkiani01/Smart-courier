@@ -21,7 +21,7 @@
         <a href="{{ url_for('shipments.new', repeat=shipment.id) }}" class="btn btn-outline-primary"><i class="bi bi-arrow-repeat me-1"></i>Repeat</a>
         {% endif %}
         <a href="{{ url_for('shipments.label', shipment_id=shipment.id) }}" target="_blank" class="btn btn-outline-secondary"><i class="bi bi-printer me-1"></i>Print A5 Waybill</a>
-        {% if shipment.invoice %}
+        {% if shipment.invoice and caps.can_view_invoices %}
             <a href="{{ url_for('finance.invoice_detail', invoice_id=shipment.invoice.id) }}" class="btn btn-outline-success"><i class="bi bi-receipt me-1"></i>Invoice</a>
         {% endif %}
         <a href="{{ url_for('shipments.index') }}" class="btn btn-light"><i class="bi bi-arrow-left me-1"></i>Back</a>

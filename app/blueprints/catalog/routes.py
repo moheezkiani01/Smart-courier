@@ -5,6 +5,7 @@ from app.utils.helpers import flash_route_error
 
 log = logging.getLogger(__name__)
 from flask_login import login_required, current_user
+from sqlalchemy.orm import joinedload, selectinload
 from app.extensions import db
 from app.blueprints.catalog import catalog_bp
 from app.security.rbac import roles_required
@@ -31,7 +32,21 @@ from app.services.audit_service import log_audit
 @catalog_bp.route("/rates", methods=["GET"])
 @login_required
 def rates():
-    rate_cards = RateCard.query.filter_by(is_deleted=False).all()
+    # The template reads service_type, both zones and rules|length for every
+    # card. Without eager loading that is a rules query per card plus a
+    # query per distinct service/zone (75 statements for 64 seeded cards);
+    # joinedload folds the many-to-ones into the card query and selectinload
+    # fetches every card's rules in one IN query.
+    rate_cards = (
+        RateCard.query.filter_by(is_deleted=False)
+        .options(
+            joinedload(RateCard.service_type),
+            joinedload(RateCard.origin_zone),
+            joinedload(RateCard.destination_zone),
+            selectinload(RateCard.rules),
+        )
+        .all()
+    )
     services = ServiceType.query.filter_by(is_deleted=False).all()
     packages = PackagingType.query.filter_by(is_deleted=False).all()
     categories = ParcelCategory.query.filter_by(is_deleted=False).all()
@@ -75,7 +90,16 @@ def new_rate_card():
 @catalog_bp.route("/rate-cards/<int:card_id>", methods=["GET", "POST"])
 @login_required
 def rate_card_detail(card_id):
-    card = RateCard.query.filter_by(id=card_id, is_deleted=False).first_or_404()
+    card = (
+        RateCard.query.filter_by(id=card_id, is_deleted=False)
+        .options(
+            joinedload(RateCard.service_type),
+            joinedload(RateCard.origin_zone),
+            joinedload(RateCard.destination_zone),
+            selectinload(RateCard.rules),
+        )
+        .first_or_404()
+    )
     rule_form = RateCardRuleForm()
 
     if request.method == "POST":
@@ -288,7 +312,13 @@ def surcharges():
         except Exception as e:
             flash_route_error(log, "save surcharge", e)
 
-    items = SeasonalSurcharge.query.filter_by(is_deleted=False).order_by(SeasonalSurcharge.valid_from.desc()).all()
+    # Template reads s.service_type.name per row.
+    items = (
+        SeasonalSurcharge.query.filter_by(is_deleted=False)
+        .options(joinedload(SeasonalSurcharge.service_type))
+        .order_by(SeasonalSurcharge.valid_from.desc())
+        .all()
+    )
     return render_template("catalog/surcharges.html", surcharges=items, services=services)
 
 

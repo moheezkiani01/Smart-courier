@@ -357,20 +357,42 @@ def _deleted_by_names(objs):
     return names
 
 
-def total_count():
-    """Total soft-deleted rows across every registered type."""
-    total = 0
-    for entry in RECYCLE_BIN_REGISTRY:
-        total += entry["model"].query.filter_by(is_deleted=True).count()
-    return total
-
-
 def type_counts():
-    """``{type_key: count}`` of soft-deleted rows, for the filter pills."""
-    return {
-        entry["key"]: entry["model"].query.filter_by(is_deleted=True).count()
+    """``{type_key: count}`` of soft-deleted rows, for the filter pills.
+
+    ONE SQL statement for the whole registry: a ``UNION ALL`` of per-table
+    ``COUNT`` aggregates. The badge in the sidebar runs this on every Super
+    Admin page render, and the previous loop sent one ``COUNT`` per
+    registered type (58 round trips), which dominated page time against a
+    remote database. Each branch is an aggregate without ``GROUP BY``, so
+    every type returns a row even when its count is zero, and the shape is
+    portable across SQLite and PostgreSQL (no dialect-specific functions;
+    the type key is an explicitly-typed string literal so PostgreSQL does
+    not have to infer the union column type). No caching: the count is
+    always live.
+    """
+    branches = [
+        sa.select(
+            sa.literal(entry["key"], sa.String()).label("type_key"),
+            sa.func.count().label("deleted_count"),
+        )
+        .select_from(entry["model"].__table__)
+        .where(entry["model"].__table__.c.is_deleted == sa.true())
         for entry in RECYCLE_BIN_REGISTRY
-    }
+    ]
+    rows = db.session.execute(sa.union_all(*branches)).all()
+    counts = {entry["key"]: 0 for entry in RECYCLE_BIN_REGISTRY}
+    counts.update({row.type_key: row.deleted_count for row in rows})
+    return counts
+
+
+def total_count():
+    """Total soft-deleted rows across every registered type.
+
+    Sums :func:`type_counts`, so the sidebar badge costs the same single
+    ``UNION ALL`` statement and can never disagree with the filter pills.
+    """
+    return sum(type_counts().values())
 
 
 def list_deleted(type_key=None, search=None, page=1, per_page=PER_PAGE):
@@ -379,14 +401,20 @@ def list_deleted(type_key=None, search=None, page=1, per_page=PER_PAGE):
     Returns ``(items, total, total_pages)`` where each item is a dict with
     keys: entry, obj, name, detail, deleted_by, deleted_at.
     """
-    entries = RECYCLE_BIN_REGISTRY
     if type_key:
         entry = get_entry(type_key)
         entries = [entry] if entry else []
+    else:
+        # One UNION ALL count first, then query only the types that actually
+        # hold deleted rows. Most of the 58 tables are empty in the bin, so
+        # this replaces 58 per-table SELECTs with 1 + (non-empty types).
+        counts = type_counts()
+        entries = [e for e in RECYCLE_BIN_REGISTRY if counts[e["key"]]]
     rows = []
     for entry in entries:
         rows.extend(
-            entry["model"]
+            (entry, obj)
+            for obj in entry["model"]
             .query.filter_by(is_deleted=True)
             .order_by(
                 entry["model"].deleted_at.desc(),
@@ -394,21 +422,15 @@ def list_deleted(type_key=None, search=None, page=1, per_page=PER_PAGE):
             )
             .all()
         )
-    by_names = _deleted_by_names(rows)
-    items = []
-    for obj in rows:
-        entry = _TABLE_TO_ENTRY[obj.__tablename__]
-        items.append(
-            {
-                "entry": entry,
-                "obj": obj,
-                "name": display_name(entry, obj),
-                "detail": display_detail(entry, obj),
-                "deleted_by": by_names.get(obj.deleted_by, "System"),
-                "deleted_at": obj.deleted_at,
-            }
-        )
+    # Newest deleted first; rows without a deleted_at stamp go last. Sorting
+    # the rows before building display strings keeps the exact order the
+    # items had before (same key, same stable sort over the same sequence).
+    rows.sort(key=lambda r: r[1].deleted_at or datetime.min, reverse=True)
+
     if search:
+        # Search matches on the rendered name/detail, so every row has to
+        # be rendered before it can be filtered.
+        items = _display_items(rows)
         needle = search.strip().lower()
         items = [
             item
@@ -418,13 +440,55 @@ def list_deleted(type_key=None, search=None, page=1, per_page=PER_PAGE):
             or needle in (item["detail"] or "").lower()
             or needle == str(item["obj"].id)
         ]
-    # Newest deleted first; rows without a deleted_at stamp go last.
-    items.sort(key=lambda i: i["deleted_at"] or datetime.min, reverse=True)
-    total = len(items)
+        total = len(items)
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        page = max(1, min(page, total_pages))
+        start = (page - 1) * per_page
+        return items[start : start + per_page], total, total_pages
+
+    # No search: paginate first and render display strings only for the
+    # page being shown. Display helpers lazy-load related rows (customer,
+    # branch, tracking number, ...), so rendering the whole bin to show 20
+    # rows was the other half of the bin page's cost.
+    total = len(rows)
     total_pages = max(1, (total + per_page - 1) // per_page)
     page = max(1, min(page, total_pages))
     start = (page - 1) * per_page
-    return items[start : start + per_page], total, total_pages
+    return _display_items(rows[start : start + per_page]), total, total_pages
+
+
+def _prime_display_lookups(objs):
+    """Batch-load the two lookups display helpers repeat most.
+
+    ``_shipment_tracking`` and ``_user_name`` do a ``session.get`` per row,
+    which is a query per distinct shipment/user. Loading those ids with one
+    ``IN`` query each puts them in the session identity map, so the later
+    ``session.get`` calls (and many-to-one lazy loads to the same rows)
+    cost nothing. Other display relations (branch, customer, role, ...)
+    stay lazy: without a search they are bounded by the page size.
+    """
+    for model, attr in ((Shipment, "shipment_id"), (User, "user_id")):
+        ids = {getattr(o, attr, None) for o in objs} - {None}
+        if ids:
+            model.query.filter(model.id.in_(ids)).all()
+
+
+def _display_items(rows):
+    """Render ``(entry, obj)`` rows into bin-page item dicts."""
+    objs = [obj for _entry, obj in rows]
+    _prime_display_lookups(objs)
+    by_names = _deleted_by_names(objs)
+    return [
+        {
+            "entry": entry,
+            "obj": obj,
+            "name": display_name(entry, obj),
+            "detail": display_detail(entry, obj),
+            "deleted_by": by_names.get(obj.deleted_by, "System"),
+            "deleted_at": obj.deleted_at,
+        }
+        for entry, obj in rows
+    ]
 
 
 # ---------------------------------------------------------------------------
