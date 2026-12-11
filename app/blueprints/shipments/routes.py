@@ -5,6 +5,7 @@ from app.utils.helpers import flash_route_error
 
 log = logging.getLogger(__name__)
 from flask_login import login_required, current_user
+from sqlalchemy.orm import joinedload
 from app.extensions import db
 from app.blueprints.shipments import shipments_bp
 from app.security.rbac import roles_required
@@ -128,7 +129,20 @@ def index():
     elif status_filter:
         query = query.filter(Shipment.shipment_status == status_filter)
 
-    shipments_list = query.order_by(Shipment.booked_at.desc()).all()
+    # The template reads s.customer.full_name, s.destination_branch.city and
+    # s.service_type.name per row; all three are many-to-one, so joining them
+    # here keeps the whole list to one statement (no row duplication, and a
+    # missing destination branch stays None) instead of a lazy round trip
+    # per distinct customer / branch / service.
+    shipments_list = (
+        query.options(
+            joinedload(Shipment.customer),
+            joinedload(Shipment.destination_branch),
+            joinedload(Shipment.service_type),
+        )
+        .order_by(Shipment.booked_at.desc())
+        .all()
+    )
     return render_template("shipments/index.html", shipments=shipments_list, q=q, current_status=status_filter)
 
 @shipments_bp.route("/new", methods=["GET", "POST"])

@@ -53,10 +53,32 @@ def create_app(config_name=None):
     csrf.init_app(app)
 
     # User loader for Flask-Login
-    from app.models.auth import User
+    from sqlalchemy.orm import joinedload
+    from app.models.auth import User, UserRole
+    from app.models.organization import Employee
+
     @login_manager.user_loader
     def load_user(user_id):
-        return User.query.filter_by(id=int(user_id), is_deleted=False).first()
+        # Eager-load, in this ONE statement, everything nearly every
+        # authenticated request goes on to touch: roles (has_role / RBAC /
+        # sidebar), the employee profile with its branches (branch scoping),
+        # primary branch and driver profile, and the customer profile.
+        # Lazily loading those was up to six extra round trips to remote
+        # PostgreSQL before the view even ran.  All are LEFT JOINs, so a
+        # user with no employee, customer or roles still loads, and
+        # SQLAlchemy limits .first() on the user subquery, so multiple
+        # roles / employee branches come back complete.
+        return (
+            User.query.options(
+                joinedload(User.user_roles).joinedload(UserRole.role),
+                joinedload(User.employee).joinedload(Employee.employee_branches),
+                joinedload(User.employee).joinedload(Employee.primary_branch),
+                joinedload(User.employee).joinedload(Employee.driver_profile),
+                joinedload(User.customer),
+            )
+            .filter_by(id=int(user_id), is_deleted=False)
+            .first()
+        )
 
     # Template Context Processors
     @app.context_processor
