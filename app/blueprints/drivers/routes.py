@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from flask import render_template, redirect, url_for, flash, request, abort
 from flask_login import login_required, current_user
 from app.extensions import db
@@ -14,6 +14,8 @@ from app.models.finance import CodCollection, CodHandover
 from app.services.finance_service import FinanceService
 from app.services.cod_handover_service import CodHandoverService, branch_finance_officers
 from app.utils.helpers import paisa_to_pkr, flash_route_error
+from app.utils.pagination import paginate
+from app.utils.query_batch import sum_of
 
 log = logging.getLogger(__name__)
 
@@ -31,21 +33,40 @@ def my_runs():
 
     if not driver:
         flash("No active driver profile associated with your user.", "warning")
-        return render_template("drivers/my_runs.html", routes=[])
+        return render_template("drivers/my_runs.html", routes=[], cash_with_driver=0)
 
-    routes = Route.query.filter_by(driver_id=driver.id, is_deleted=False).order_by(Route.route_date.desc()).all()
+    # Newest run first (unchanged), so today's run is on page 1 unless more
+    # than a page of future-dated runs exist. Stops stay whole inside a run.
+    runs_pg = paginate(
+        Route.query.filter_by(driver_id=driver.id, is_deleted=False)
+        .order_by(Route.route_date.desc(), Route.id.desc()),
+        param="run_page",
+    )
     attempt_form = DeliveryAttemptForm()
     proof_form = DeliveryProofForm()
-    cod_collections = CodCollection.query.filter_by(
+    cod_base = CodCollection.query.filter_by(
         collected_by_driver_id=driver.id, is_deleted=False
-    ).order_by(CodCollection.collected_at.desc()).all()
+    )
+    cod_pg = paginate(
+        cod_base.order_by(CodCollection.collected_at.desc(), CodCollection.id.desc()),
+        param="cash_page",
+    )
+    # Money badge is the FULL set: the template used to sum the rendered
+    # rows, which after pagination would have been one page of cash only.
+    cash_with_driver = sum_of(
+        cod_base.filter(CodCollection.collection_status == "COLLECTED"),
+        CodCollection.amount_paisa,
+    ).scalar() or 0
     return render_template(
         "drivers/my_runs.html",
-        routes=routes,
+        routes=runs_pg.items,
+        runs_pagination=runs_pg,
         driver=driver,
         attempt_form=attempt_form,
         proof_form=proof_form,
-        cod_collections=cod_collections,
+        cod_collections=cod_pg.items,
+        cash_pagination=cod_pg,
+        cash_with_driver=cash_with_driver,
     )
 
 @drivers_bp.route("/attempts", methods=["POST"])
@@ -239,38 +260,67 @@ def cash():
         flash("No active driver profile associated with your user.", "warning")
         return redirect(url_for("drivers.my_runs"))
 
-    collections = (
-        CodCollection.query.filter_by(collected_by_driver_id=driver.id, is_deleted=False)
-        .order_by(CodCollection.collected_at.desc())
-        .all()
+    # Every KPI below is an aggregate over the FULL set; only the two
+    # rendered tables are paged (separate params, so paging deposits does
+    # not move the collections list and vice versa).
+    coll_base = CodCollection.query.filter_by(
+        collected_by_driver_id=driver.id, is_deleted=False
     )
-    outstanding = [c for c in collections if c.collection_status == "COLLECTED"]
-    submitted = [c for c in collections if c.collection_status == "SUBMITTED"]
-    handovers = (
-        CodHandover.query.filter_by(driver_id=driver.id, is_deleted=False)
-        .order_by(CodHandover.submitted_at.desc())
-        .all()
+    outstanding_q = coll_base.filter(CodCollection.collection_status == "COLLECTED")
+    cash_pg = paginate(
+        outstanding_q.order_by(CodCollection.collected_at.desc(), CodCollection.id.desc()),
+        param="cash_page",
+    )
+    handover_base = CodHandover.query.filter_by(driver_id=driver.id, is_deleted=False)
+    handover_pg = paginate(
+        handover_base.order_by(CodHandover.submitted_at.desc(), CodHandover.id.desc()),
+        param="handover_page",
     )
 
-    in_hand_paisa = sum(c.amount_paisa for c in outstanding)
-    pending_paisa = sum(c.amount_paisa for c in submitted)
+    in_hand_paisa = sum_of(outstanding_q, CodCollection.amount_paisa).scalar() or 0
+    pending_paisa = sum_of(
+        coll_base.filter(CodCollection.collection_status == "SUBMITTED"),
+        CodCollection.amount_paisa,
+    ).scalar() or 0
     today = date.today()
-    deposited_today_paisa = sum(
-        h.received_amount_paisa or h.total_paisa
-        for h in handovers
-        if h.handover_status == "APPROVED" and h.decided_at and h.decided_at.date() == today
+    day_start = datetime.combine(today, datetime.min.time())
+    day_end = day_start + timedelta(days=1)
+    # NULLIF keeps the old Python "received or total" rule exactly: a
+    # missing OR zero received amount falls back to the deposit total.
+    deposited_today_paisa = (
+        handover_base.filter(
+            CodHandover.handover_status == "APPROVED",
+            CodHandover.decided_at >= day_start,
+            CodHandover.decided_at < day_end,
+        )
+        .with_entities(
+            db.func.coalesce(
+                db.func.sum(
+                    db.func.coalesce(
+                        db.func.nullif(CodHandover.received_amount_paisa, 0),
+                        CodHandover.total_paisa,
+                    )
+                ),
+                0,
+            )
+        )
+        .scalar()
+        or 0
     )
 
     oldest_hours = None
-    if outstanding:
-        oldest_dt = min(c.collected_at for c in outstanding if c.collected_at)
+    oldest_dt = outstanding_q.with_entities(db.func.min(CodCollection.collected_at)).scalar()
+    if oldest_dt:
         oldest_hours = int((datetime.utcnow() - oldest_dt).total_seconds() // 3600)
 
     return render_template(
         "drivers/cash.html",
         driver=driver,
-        outstanding=outstanding,
-        handovers=handovers,
+        outstanding=cash_pg.items,
+        outstanding_total=cash_pg.total,
+        cash_pagination=cash_pg,
+        handovers=handover_pg.items,
+        handover_pagination=handover_pg,
         in_hand_paisa=in_hand_paisa,
         pending_paisa=pending_paisa,
         deposited_today_paisa=deposited_today_paisa,
@@ -287,6 +337,10 @@ def pay_online():
         flash("No active driver profile associated with your user.", "warning")
         return redirect(url_for("drivers.my_runs"))
 
+    # Deliberately NOT paginated: this is a checkbox form where every
+    # outstanding collection starts selected and one deposit covers the
+    # ticked rows. Paging it would silently drop off-page cash from the
+    # deposit (unticked because unrendered) or need cross-page state.
     outstanding = (
         CodCollection.query.filter_by(
             collected_by_driver_id=driver.id, collection_status="COLLECTED", is_deleted=False

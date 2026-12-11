@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Support Canned Replies{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="pg-head">
   <div>
     <h1>Canned Support Replies</h1>
@@ -58,6 +59,7 @@
           </tbody>
         </table>
       </div>
+      {{ render_pagination(pagination, noun="templates") }}
     </section>
   </div>
 </div>

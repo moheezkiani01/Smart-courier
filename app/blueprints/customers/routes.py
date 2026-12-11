@@ -21,6 +21,8 @@ from app.forms.customer_forms import (
 )
 from app.services.audit_service import log_audit
 from app.utils.helpers import generate_customer_code
+from app.utils.pagination import paginate
+from app.models.shipments import Shipment
 
 @customers_bp.route("/", methods=["GET"])
 @login_required
@@ -34,8 +36,8 @@ def index():
             (Customer.customer_code.contains(q)) |
             (Customer.phone.contains(q))
         )
-    customers_list = query.order_by(Customer.created_at.desc()).all()
-    return render_template("customers/index.html", customers=customers_list, q=q)
+    pg = paginate(query.order_by(Customer.created_at.desc(), Customer.id.desc()))
+    return render_template("customers/index.html", customers=pg.items, pagination=pg, q=q)
 
 @customers_bp.route("/new", methods=["GET", "POST"])
 @login_required
@@ -70,7 +72,36 @@ def show(customer_id):
     elif not is_super():
         if not scope_customers(Customer.query.filter_by(id=customer_id, is_deleted=False)).first():
             abort(403)
-    return render_template("customers/show.html", customer=customer)
+    # The three sub-lists used to render straight off the relationships
+    # (no is_deleted filter, no ORDER BY); the queries below keep exactly
+    # those sets, adding only a stable id order for paging. Badges read
+    # each page's full-set total, and "Repeat Last Shipment" gets the
+    # newest shipment overall -- never the last row of the current page.
+    addresses_pg = paginate(
+        CustomerAddress.query.filter_by(customer_id=customer.id).order_by(CustomerAddress.id),
+        param="addresses_page",
+    )
+    recipients_pg = paginate(
+        RecipientProfile.query.filter_by(customer_id=customer.id).order_by(RecipientProfile.id),
+        param="recipients_page",
+    )
+    shipments_pg = paginate(
+        Shipment.query.filter_by(customer_id=customer.id).order_by(Shipment.id),
+        param="shipments_page",
+    )
+    last_shipment = (
+        Shipment.query.filter_by(customer_id=customer.id)
+        .order_by(Shipment.id.desc())
+        .first()
+    )
+    return render_template(
+        "customers/show.html",
+        customer=customer,
+        addresses=addresses_pg.items, addresses_pagination=addresses_pg,
+        recipients=recipients_pg.items, recipients_pagination=recipients_pg,
+        shipments=shipments_pg.items, shipments_pagination=shipments_pg,
+        last_shipment=last_shipment,
+    )
 
 @customers_bp.route("/<int:customer_id>/edit", methods=["GET", "POST"])
 @login_required

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Driver Runsheet Workspace{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
         <h2 class="h3 mb-0">Driver Runsheet Workspace</h2>
@@ -13,7 +14,6 @@
 
 {% set cod_list = cod_collections|default([]) %}
 {% if cod_list %}
-{% set cash_with_driver = cod_list|selectattr('collection_status', 'equalto', 'COLLECTED')|sum(attribute='amount_paisa') %}
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
         <h5 class="card-title mb-0 h6 fw-bold text-success"><i class="bi bi-cash-stack me-2"></i>Cash in Hand (COD)</h5>
@@ -50,6 +50,7 @@
         </div>
     </div>
 </div>
+{{ render_pagination(cash_pagination, noun="COD collections") }}
 {% endif %}
 
 {% for r in routes %}
@@ -196,4 +197,5 @@
     </div>
 </div>
 {% endfor %}
+{{ render_pagination(runs_pagination, noun="runs") }}
 {% endblock %}

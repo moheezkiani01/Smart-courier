@@ -15,17 +15,26 @@ from app.models.shipments import Shipment
 from app.forms.dispatch_forms import RouteForm, RouteStopForm, VehicleForm, DriverForm
 from app.services.dispatch_service import DispatchService
 from app.services.audit_service import log_audit
+from app.utils.pagination import paginate
 
 @dispatch_bp.route("/routes", methods=["GET"])
 @login_required
 @roles_required("SUPER_ADMIN", "BRANCH_MANAGER", "DISPATCHER")
 def routes():
-    routes_list = scope_by_branch(Route.query.filter_by(is_deleted=False), Route.branch_id).order_by(Route.route_date.desc()).all()
-    pending_reschedules = scope_by_branch(
-        Shipment.query.filter_by(reschedule_status="PENDING", is_deleted=False),
-        Shipment.destination_branch_id,
-        Shipment.origin_branch_id,
-    ).all()
+    routes_pg = paginate(scope_by_branch(Route.query.filter_by(is_deleted=False), Route.branch_id).order_by(Route.route_date.desc(), Route.id.desc()))
+    # The reschedule action queue pages separately so it cannot push the
+    # routes table off the page; id gives it the stable order it lacked.
+    reschedules_pg = paginate(
+        scope_by_branch(
+            Shipment.query.filter_by(reschedule_status="PENDING", is_deleted=False),
+            Shipment.destination_branch_id,
+            Shipment.origin_branch_id,
+        ).order_by(Shipment.id),
+        param="reschedules_page",
+    )
+    # Licence/service warnings stay unpaginated on purpose: a 30-day
+    # alert banner that hid warnings behind a page link would be worse
+    # than a long banner, and it is bounded by the fleet.
     today = date.today()
     soon = today + timedelta(days=30)
     expiring_drivers = scope_by_branch(
@@ -42,8 +51,10 @@ def routes():
     ).all()
     return render_template(
         "dispatch/routes.html",
-        routes=routes_list,
-        pending_reschedules=pending_reschedules,
+        routes=routes_pg.items,
+        pagination=routes_pg,
+        pending_reschedules=reschedules_pg.items,
+        reschedules_pagination=reschedules_pg,
         expiring_drivers=expiring_drivers,
         service_due_vehicles=service_due_vehicles,
     )
@@ -190,8 +201,8 @@ def vehicles():
         flash(f"Vehicle '{v.plate_number}' added.", "success")
         return redirect(url_for("dispatch.vehicles"))
 
-    vehicle_list = scope_by_branch(Vehicle.query.filter_by(is_deleted=False), Vehicle.branch_id).all()
-    return render_template("dispatch/vehicles.html", form=form, vehicles=vehicle_list)
+    pg = paginate(scope_by_branch(Vehicle.query.filter_by(is_deleted=False), Vehicle.branch_id).order_by(Vehicle.id))
+    return render_template("dispatch/vehicles.html", form=form, vehicles=pg.items, pagination=pg)
 
 @dispatch_bp.route("/drivers", methods=["GET", "POST"])
 @login_required
@@ -217,8 +228,9 @@ def drivers():
         flash(f"Driver profile for '{d.employee.user.full_name}' created.", "success")
         return redirect(url_for("dispatch.drivers"))
 
-    driver_list = scope_by_branch(
+    # The employee join is many-to-one: one counted row per driver.
+    pg = paginate(scope_by_branch(
         Driver.query.join(Employee, Driver.employee_id == Employee.id).filter(Driver.is_deleted == False),
         Employee.primary_branch_id,
-    ).all()
-    return render_template("dispatch/drivers.html", form=form, drivers=driver_list)
+    ).order_by(Driver.id))
+    return render_template("dispatch/drivers.html", form=form, drivers=pg.items, pagination=pg)

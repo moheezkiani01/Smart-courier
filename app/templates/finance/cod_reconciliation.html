@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Daily COD Reconciliation{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="pg-head">
   <div>
     <h1>Daily COD Reconciliation</h1>
@@ -35,5 +36,6 @@
       </tbody>
     </table>
   </div>
+  {{ render_pagination(pagination, noun="drivers") }}
 </section>
 {% endblock %}

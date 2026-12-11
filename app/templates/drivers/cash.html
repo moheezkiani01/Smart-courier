@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Cash in Hand (COD){% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="pg-head">
   <div>
     <h1>Cash in Hand (COD)</h1>
@@ -16,7 +17,7 @@
   <div class="kpi warn">
     <div class="kpi-top"><span class="kpi-label">In my hand</span><span class="kpi-ico"><i class="bi bi-wallet2"></i></span></div>
     <div class="kpi-val">{{ paisa_to_pkr(in_hand_paisa) }}</div>
-    <div class="kpi-hint">{{ outstanding|length }} collection(s) to deposit</div>
+    <div class="kpi-hint">{{ outstanding_total }} collection(s) to deposit</div>
   </div>
   <div class="kpi">
     <div class="kpi-top"><span class="kpi-label">Pending approval</span><span class="kpi-ico"><i class="bi bi-hourglass-split"></i></span></div>
@@ -63,6 +64,7 @@
     </table>
   </div>
 </section>
+{{ render_pagination(cash_pagination, noun="outstanding collections") }}
 
 <section class="panel">
   <div class="panel-head"><h2>My deposits</h2></div>
@@ -99,4 +101,5 @@
     </table>
   </div>
 </section>
+{{ render_pagination(handover_pagination, noun="deposits") }}
 {% endblock %}

@@ -14,6 +14,7 @@ from app.models.shipments import Shipment
 from app.models.catalog import Customer
 from app.forms.support_forms import TicketForm, TicketReplyForm
 from app.services.support_service import SupportService
+from app.utils.pagination import paginate
 
 @support_bp.route("/tickets", methods=["GET"])
 @login_required
@@ -29,8 +30,10 @@ def tickets():
     if status_filter:
         query = query.filter(SupportTicket.ticket_status == status_filter)
 
-    ticket_list = query.order_by(SupportTicket.opened_at.desc()).all()
-    return render_template("support/tickets.html", tickets=ticket_list, q=q, current_status=status_filter)
+    # scope_tickets at most outer-joins the ticket's one shipment, so the
+    # count stays one row per ticket. id breaks opened_at ties.
+    pg = paginate(query.order_by(SupportTicket.opened_at.desc(), SupportTicket.id.desc()))
+    return render_template("support/tickets.html", tickets=pg.items, pagination=pg, q=q, current_status=status_filter)
 
 @support_bp.route("/tickets/new", methods=["GET", "POST"])
 @login_required
@@ -185,8 +188,9 @@ def notifications():
     query = Notification.query.filter_by(is_deleted=False)
     if current_user.has_role("CUSTOMER") and hasattr(current_user, "customer") and current_user.customer:
         query = query.filter_by(customer_id=current_user.customer.id)
-    notifs = query.order_by(Notification.created_for_event_at.desc()).limit(50).all()
-    return render_template("support/notifications.html", notifications=notifs)
+    # Was a silent newest-50 cap; paging keeps older outbox rows reachable.
+    pg = paginate(query.order_by(Notification.created_for_event_at.desc(), Notification.id.desc()))
+    return render_template("support/notifications.html", notifications=pg.items, pagination=pg)
 
 
 @support_bp.route("/feedback", methods=["GET"])
@@ -199,8 +203,9 @@ def feedback_list():
         Shipment.origin_branch_id,
         Shipment.destination_branch_id,
     )
-    items = query.order_by(CustomerFeedback.submitted_at.desc()).all()
-    return render_template("support/feedback.html", feedbacks=items)
+    # The shipment join is many-to-one: one counted row per feedback.
+    pg = paginate(query.order_by(CustomerFeedback.submitted_at.desc(), CustomerFeedback.id.desc()))
+    return render_template("support/feedback.html", feedbacks=pg.items, pagination=pg)
 
 
 @support_bp.route("/canned-replies", methods=["GET", "POST"])
@@ -221,8 +226,8 @@ def canned_replies():
             flash(f"Canned reply '{title}' saved.", "success")
             return redirect(url_for("support.canned_replies"))
 
-    items = CannedReply.query.filter_by(is_deleted=False).order_by(CannedReply.category, CannedReply.title).all()
-    return render_template("support/canned_replies.html", replies=items)
+    pg = paginate(CannedReply.query.filter_by(is_deleted=False).order_by(CannedReply.category, CannedReply.title, CannedReply.id))
+    return render_template("support/canned_replies.html", replies=pg.items, pagination=pg)
 
 
 @support_bp.route("/canned-replies/<int:reply_id>/edit", methods=["POST"])

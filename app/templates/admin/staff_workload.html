@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Staff Workload{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="pg-head">
   <div>
     <h1>Staff Workload</h1>
@@ -30,4 +31,5 @@
     </table>
   </div>
 </section>
+{{ render_pagination(pagination, noun="staff members") }}
 {% endblock %}

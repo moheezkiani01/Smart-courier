@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Tariffs & Pricing Catalog{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
         <h2 class="h3 mb-0">Pricing & Rate Cards</h2>
@@ -61,6 +62,7 @@
                 </div>
             </div>
         </div>
+        {{ render_pagination(pagination, noun="rate cards") }}
     </div>
 
     <!-- Packaging Types -->

@@ -28,6 +28,7 @@ from app.forms.catalog_forms import (
 )
 from app.services.pricing_service import PricingService
 from app.services.audit_service import log_audit
+from app.utils.pagination import paginate
 
 @catalog_bp.route("/rates", methods=["GET"])
 @login_required
@@ -37,7 +38,12 @@ def rates():
     # query per distinct service/zone (75 statements for 64 seeded cards);
     # joinedload folds the many-to-ones into the card query and selectinload
     # fetches every card's rules in one IN query.
-    rate_cards = (
+    # Flat table in the template (no service/zone grouping to split).
+    # id order added only for stable pages -- there was no ORDER BY before,
+    # so the previous order was whatever the database returned. The
+    # joinedloads are many-to-one, so LIMIT cannot cut a card in half, and
+    # packaging/service levels below stay whole (small fixed reference lists).
+    pg = paginate(
         RateCard.query.filter_by(is_deleted=False)
         .options(
             joinedload(RateCard.service_type),
@@ -45,14 +51,16 @@ def rates():
             joinedload(RateCard.destination_zone),
             selectinload(RateCard.rules),
         )
-        .all()
+        .order_by(RateCard.id.asc())
     )
+    rate_cards = pg.items
     services = ServiceType.query.filter_by(is_deleted=False).all()
     packages = PackagingType.query.filter_by(is_deleted=False).all()
     categories = ParcelCategory.query.filter_by(is_deleted=False).all()
     return render_template(
         "catalog/rates.html",
         rate_cards=rate_cards,
+        pagination=pg,
         services=services,
         packages=packages,
         categories=categories,
@@ -313,13 +321,12 @@ def surcharges():
             flash_route_error(log, "save surcharge", e)
 
     # Template reads s.service_type.name per row.
-    items = (
+    pg = paginate(
         SeasonalSurcharge.query.filter_by(is_deleted=False)
         .options(joinedload(SeasonalSurcharge.service_type))
-        .order_by(SeasonalSurcharge.valid_from.desc())
-        .all()
+        .order_by(SeasonalSurcharge.valid_from.desc(), SeasonalSurcharge.id.desc())
     )
-    return render_template("catalog/surcharges.html", surcharges=items, services=services)
+    return render_template("catalog/surcharges.html", surcharges=pg.items, pagination=pg, services=services)
 
 
 @catalog_bp.route("/surcharges/<int:surcharge_id>/toggle", methods=["POST"])

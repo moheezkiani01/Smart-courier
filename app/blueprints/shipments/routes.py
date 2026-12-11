@@ -18,6 +18,7 @@ from app.models.dispatch import Driver, Vehicle
 from app.forms.shipment_forms import ShipmentBookingForm, TransitionForm, PickupAssignForm
 from app.services.shipment_service import ShipmentService
 from app.services.audit_service import log_audit
+from app.utils.pagination import paginate
 
 
 def _current_driver():
@@ -134,16 +135,16 @@ def index():
     # here keeps the whole list to one statement (no row duplication, and a
     # missing destination branch stays None) instead of a lazy round trip
     # per distinct customer / branch / service.
-    shipments_list = (
+    # id breaks booked_at ties so rows cannot repeat/skip across pages.
+    # The joinedloads are many-to-one, so the count is one row per shipment.
+    pg = paginate(
         query.options(
             joinedload(Shipment.customer),
             joinedload(Shipment.destination_branch),
             joinedload(Shipment.service_type),
-        )
-        .order_by(Shipment.booked_at.desc())
-        .all()
+        ).order_by(Shipment.booked_at.desc(), Shipment.id.desc())
     )
-    return render_template("shipments/index.html", shipments=shipments_list, q=q, current_status=status_filter)
+    return render_template("shipments/index.html", shipments=pg.items, pagination=pg, q=q, current_status=status_filter)
 
 @shipments_bp.route("/new", methods=["GET", "POST"])
 @login_required

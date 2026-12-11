@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Late Parcel Board{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="pg-head">
   <div>
     <h1>Late Parcel Board</h1>
@@ -35,4 +36,5 @@
     </table>
   </div>
 </section>
+{{ render_pagination(pagination, noun="late parcels") }}
 {% endblock %}

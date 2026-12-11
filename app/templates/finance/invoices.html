@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Invoices &amp; Billing{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
     <div>
         <h2 class="h3 mb-0">Billing Invoices</h2>
@@ -86,7 +87,7 @@
         <div class="d-flex gap-2 flex-wrap">
             {% if caps.can_bulk_print_invoices %}
             <button type="submit" class="btn btn-sm btn-outline-primary"><i class="bi bi-printer me-1"></i>Print selected</button>
-            <button type="submit" name="all_filtered" value="1" class="btn btn-sm btn-primary"><i class="bi bi-printer-fill me-1"></i>Print all {{ invoices|length }} results</button>
+            <button type="submit" name="all_filtered" value="1" class="btn btn-sm btn-primary"><i class="bi bi-printer-fill me-1"></i>Print all {{ summary.count }} results</button>
             {% endif %}
         </div>
         <div>
@@ -157,6 +158,7 @@
         </div>
     </div>
 </form>
+{{ render_pagination(pagination, noun="invoices") }}
 
 {% if caps.can_bulk_print_invoices %}
 <script>

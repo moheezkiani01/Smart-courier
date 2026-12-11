@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Invoice Aging Report{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="pg-head">
   <div>
     <h1>Overdue Invoice Aging</h1>
@@ -10,15 +11,15 @@
 </div>
 
 <div class="kpi-grid">
-  <div class="kpi ok"><div class="kpi-top"><span class="kpi-label">Not Yet Due</span></div><div class="kpi-val">{{ paisa_to_pkr(totals.current) }}</div><div class="kpi-hint">{{ buckets.current|length }} invoice(s)</div></div>
-  <div class="kpi warn"><div class="kpi-top"><span class="kpi-label">0 - 7 Days Overdue</span></div><div class="kpi-val">{{ paisa_to_pkr(totals['0_7']) }}</div><div class="kpi-hint">{{ buckets['0_7']|length }} invoice(s)</div></div>
-  <div class="kpi warn"><div class="kpi-top"><span class="kpi-label">8 - 30 Days Overdue</span></div><div class="kpi-val">{{ paisa_to_pkr(totals['8_30']) }}</div><div class="kpi-hint">{{ buckets['8_30']|length }} invoice(s)</div></div>
-  <div class="kpi bad"><div class="kpi-top"><span class="kpi-label">30+ Days Overdue</span></div><div class="kpi-val">{{ paisa_to_pkr(totals['30_plus']) }}</div><div class="kpi-hint">{{ buckets['30_plus']|length }} invoice(s)</div></div>
+  <div class="kpi ok"><div class="kpi-top"><span class="kpi-label">Not Yet Due</span></div><div class="kpi-val">{{ paisa_to_pkr(totals.current) }}</div><div class="kpi-hint">{{ counts.current }} invoice(s)</div></div>
+  <div class="kpi warn"><div class="kpi-top"><span class="kpi-label">0 - 7 Days Overdue</span></div><div class="kpi-val">{{ paisa_to_pkr(totals['0_7']) }}</div><div class="kpi-hint">{{ counts['0_7'] }} invoice(s)</div></div>
+  <div class="kpi warn"><div class="kpi-top"><span class="kpi-label">8 - 30 Days Overdue</span></div><div class="kpi-val">{{ paisa_to_pkr(totals['8_30']) }}</div><div class="kpi-hint">{{ counts['8_30'] }} invoice(s)</div></div>
+  <div class="kpi bad"><div class="kpi-top"><span class="kpi-label">30+ Days Overdue</span></div><div class="kpi-val">{{ paisa_to_pkr(totals['30_plus']) }}</div><div class="kpi-hint">{{ counts['30_plus'] }} invoice(s)</div></div>
 </div>
 
 {% for key, label in [('30_plus', '30+ Days Overdue'), ('8_30', '8 - 30 Days Overdue'), ('0_7', '0 - 7 Days Overdue'), ('current', 'Not Yet Due')] %}
 <section class="panel">
-  <div class="panel-head"><h2>{{ label }} ({{ buckets[key]|length }})</h2><strong>{{ paisa_to_pkr(totals[key]) }}</strong></div>
+  <div class="panel-head"><h2>{{ label }} ({{ counts[key] }})</h2><strong>{{ paisa_to_pkr(totals[key]) }}</strong></div>
   {% if buckets[key] %}
   <div class="table-responsive">
     <table class="table table-clean mb-0">
@@ -36,6 +37,7 @@
       </tbody>
     </table>
   </div>
+  {{ render_pagination(paginations[key], noun="invoices") }}
   {% else %}
   <div class="small text-muted">No invoices in this aging bucket.</div>
   {% endif %}

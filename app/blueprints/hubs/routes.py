@@ -13,6 +13,7 @@ from app.models.organization import Hub, Employee
 from app.models.shipments import Shipment
 from app.forms.dispatch_forms import HubScanForm, HubTransferForm
 from app.services.hub_service import HubService
+from app.utils.pagination import paginate
 
 
 @hubs_bp.route("/scans", methods=["GET", "POST"])
@@ -81,8 +82,10 @@ def transfers():
             )
         else:
             transfer_q = transfer_q.filter(db.false())
-    recent_transfers = transfer_q.order_by(HubTransfer.departed_at.desc()).limit(30).all()
-    return render_template("hubs/transfers.html", form=form, transfers=recent_transfers)
+    # Was a silent newest-30 cap (older manifests, incl. unreceived ones,
+    # simply vanished); paging keeps the whole scoped set reachable.
+    pg = paginate(transfer_q.order_by(HubTransfer.departed_at.desc(), HubTransfer.id.desc()))
+    return render_template("hubs/transfers.html", form=form, transfers=pg.items, pagination=pg)
 
 
 @hubs_bp.route("/transfers/<int:transfer_id>/receive", methods=["POST"])

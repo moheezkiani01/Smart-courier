@@ -23,6 +23,7 @@ from app.services.audit_service import log_audit
 from app.services.finance_service import FinanceService, REASON_LABELS, get_refund_auto_limit_paisa
 from app.services.cod_handover_service import CodHandoverService
 from app.utils.helpers import paisa_to_pkr, pkr_to_paisa, flash_route_error
+from app.utils.pagination import paginate, paginate_list
 
 log = logging.getLogger(__name__)
 MAX_BULK = 200
@@ -140,6 +141,66 @@ def _apply_filters(q, args):
     return q
 
 
+def _invoice_money_totals(query):
+    """Full-set invoice money for the list KPI strip, in ONE light query.
+
+    The list itself is paginated, but the totals must always cover every
+    filtered invoice. Summing the loaded page would shrink the strip on
+    page 2, and a plain SQL SUM would lose the per-invoice
+    ``max(0, ...)`` clamp in ``amount_due_paisa`` (an over-paid invoice
+    must never offset another one's balance). So this reads only
+    ``total_paisa`` plus three correlated scalar subqueries mirroring the
+    ``Invoice`` money properties in app/models/finance.py exactly --
+    SETTLED non-deleted payments; PROCESSED non-deleted refunds on those
+    payments; the PAYMENT_REVERSAL subset of those refunds (same pattern
+    as the dashboard's ``_invoice_money_rows``) -- and applies the clamp
+    per invoice in Python. No ORM rows, payments or refunds are loaded.
+    """
+    received = (
+        db.session.query(func.coalesce(func.sum(Payment.amount_paisa), 0))
+        .filter(
+            Payment.invoice_id == Invoice.id,
+            Payment.payment_status == "SETTLED",
+            Payment.is_deleted == False,
+        )
+        .correlate(Invoice)
+        .scalar_subquery()
+    )
+
+    def _refunds(*extra):
+        return (
+            db.session.query(func.coalesce(func.sum(Refund.amount_paisa), 0))
+            .join(Payment, Refund.payment_id == Payment.id)
+            .filter(
+                Payment.invoice_id == Invoice.id,
+                Payment.payment_status == "SETTLED",
+                Payment.is_deleted == False,
+                Refund.refund_status == "PROCESSED",
+                Refund.is_deleted == False,
+                *extra,
+            )
+            .correlate(Invoice)
+            .scalar_subquery()
+        )
+
+    rows = query.with_entities(
+        Invoice.total_paisa,
+        received,
+        _refunds(),
+        _refunds(Refund.reason_code == "PAYMENT_REVERSAL"),
+    ).all()
+    return {
+        "count": len(rows),
+        "total_paisa": sum(total for total, _r, _f, _v in rows),
+        "received_paisa": sum(recv for _t, recv, _f, _v in rows),
+        "refunded_paisa": sum(ref for _t, _r, ref, _v in rows),
+        # Invoice.amount_due_paisa, clamped per invoice.
+        "due_paisa": sum(
+            max(0, total - (recv - reversed_)) for total, recv, _f, reversed_ in rows
+        ),
+    }
+
+
 def _company():
     settings = {
         s.setting_key.lower(): s.value_json
@@ -172,29 +233,20 @@ def _company():
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "BRANCH_MANAGER", "CUSTOMER")
 def invoices():
     filtered_q = _apply_filters(_visible_invoices_query(), request.args)
-    count_val, total_billed = (
-        filtered_q.with_entities(
-            func.count(Invoice.id),
-            func.coalesce(func.sum(Invoice.total_paisa), 0),
-        ).first()
-        or (0, 0)
-    )
-    invoice_list = (
+    # KPI strip over the FULL filtered set; only the rows paginate. The
+    # shipment/customer joins are many-to-one, so the page count is one
+    # row per invoice (no DISTINCT needed).
+    summary = _invoice_money_totals(filtered_q)
+    pg = paginate(
         filtered_q.options(*_invoice_load_options())
         .order_by(Invoice.issued_at.desc(), Invoice.id.desc())
-        .all()
     )
-    summary = {
-        "count": count_val or 0,
-        "total_paisa": total_billed or 0,
-        "received_paisa": sum(i.total_received_paisa for i in invoice_list),
-        "refunded_paisa": sum(i.total_refunded_paisa for i in invoice_list),
-        "due_paisa": sum(i.amount_due_paisa for i in invoice_list),
-    }
+    invoice_list = pg.items
     branches = Branch.query.filter_by(is_deleted=False).order_by(Branch.name).all() if is_super() else []
     return render_template(
         "finance/invoices.html",
         invoices=invoice_list,
+        pagination=pg,
         summary=summary,
         branches=branches,
         q=(request.args.get("q") or "").strip(),
@@ -364,13 +416,17 @@ def invoices_export():
 @login_required
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER", "CUSTOMER")
 def customer_statement(customer_id):
+    # Deliberately NOT paginated: an A4 print/PDF statement whose closing
+    # summary must sit under every invoice in the period.
     customer = Customer.query.filter_by(id=customer_id, is_deleted=False).first_or_404()
     if current_user.has_role("CUSTOMER") and not is_super():
         if not (current_user.customer and current_user.customer.id == customer.id):
             abort(403)
-    args = request.args.to_dict(flat=True)
+    # request.args itself, not a plain dict: _apply_filters reads
+    # args.get("branch_id", type=int), which a dict rejects (the statement
+    # crashed with TypeError on every request before this).
     invs = (
-        _apply_filters(_visible_invoices_query().filter(Invoice.customer_id == customer.id), args)
+        _apply_filters(_visible_invoices_query().filter(Invoice.customer_id == customer.id), request.args)
         .options(*_invoice_load_options())
         .order_by(Invoice.issued_at.asc())
         .all()
@@ -475,10 +531,13 @@ def refunds():
     else:
         q = base_q
 
-    refund_list = q.order_by(Refund.requested_at.desc(), Refund.id.desc()).all()
+    # Tab badges above are full-set counts; only the active tab paginates.
+    # Payment/invoice/shipment joins are many-to-one: one row per refund.
+    pg = paginate(q.order_by(Refund.requested_at.desc(), Refund.id.desc()))
     return render_template(
         "finance/refunds.html",
-        refunds=refund_list,
+        refunds=pg.items,
+        pagination=pg,
         tab=tab,
         counts=counts,
         reason_labels=REASON_LABEL_MAP,
@@ -606,13 +665,33 @@ def refund_voucher(refund_id):
 @login_required
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER")
 def cod_summary():
-    collections = scope_by_branch(
+    base_q = scope_by_branch(
         CodCollection.query.join(Shipment, CodCollection.shipment_id == Shipment.id).filter(CodCollection.is_deleted == False),
         Shipment.origin_branch_id,
         Shipment.destination_branch_id,
-    ).order_by(CodCollection.collected_at.desc()).all()
+    )
+    # The three cash cards used to sum the loaded rows in the template;
+    # with pagination they must come from the full scoped set instead --
+    # one GROUP BY over the same query (shipment join is many-to-one, so
+    # no collection is counted twice).
+    cod_totals = {"COLLECTED": 0, "HANDED_OVER": 0, "REMITTED": 0}
+    for status, amount in base_q.with_entities(
+        CodCollection.collection_status,
+        func.coalesce(func.sum(CodCollection.amount_paisa), 0),
+    ).group_by(CodCollection.collection_status).all():
+        if status in cod_totals:
+            cod_totals[status] = amount or 0
+    pg = paginate(
+        base_q.order_by(CodCollection.collected_at.desc(), CodCollection.id.desc())
+    )
     remit_form = CodRemittanceForm()
-    return render_template("finance/cod_summary.html", collections=collections, remit_form=remit_form)
+    return render_template(
+        "finance/cod_summary.html",
+        collections=pg.items,
+        pagination=pg,
+        cod_totals=cod_totals,
+        remit_form=remit_form,
+    )
 
 
 @finance_bp.route("/cod/remit", methods=["POST"])
@@ -703,11 +782,13 @@ def handovers():
     else:
         q = base_q
 
-    handover_list = q.order_by(CodHandover.submitted_at.desc()).all()
+    # Tab badges above are full-set counts; only the active tab paginates.
+    pg = paginate(q.order_by(CodHandover.submitted_at.desc(), CodHandover.id.desc()))
     now = datetime.utcnow()
     return render_template(
         "finance/handovers.html",
-        handovers=handover_list,
+        handovers=pg.items,
+        pagination=pg,
         tab=tab,
         counts=counts,
         show_scope=show_scope,
@@ -802,6 +883,11 @@ def handover_slip(handover_id):
 @login_required
 @roles_required("SUPER_ADMIN", "FINANCE_OFFICER")
 def receive_cash():
+    # Deliberately NOT paginated: a transactional checklist -- every held
+    # collection is pre-ticked, the expected total is summed from the
+    # ticked rows in the browser, and the counted cash must match the
+    # selection. Hiding rows behind pages would silently drop them from
+    # the handover.
     officer = getattr(current_user, "employee", None)
     if not officer and not is_super():
         abort(403)
@@ -895,7 +981,7 @@ def cod_reconciliation():
     branch_drivers = scope_by_branch(
         Driver.query.join(Employee, Driver.employee_id == Employee.id).filter(Driver.is_deleted == False),
         Employee.primary_branch_id,
-    ).all()
+    ).order_by(Driver.id).all()  # was unordered; pagination needs a stable order
 
     rows = []
     for drv in branch_drivers:
@@ -943,7 +1029,12 @@ def cod_reconciliation():
                 "outstanding_paisa": outstanding,
             }
         )
-    return render_template("finance/cod_reconciliation.html", rows=rows, target_date=target_date)
+    # One derived row per driver, no page totals to keep whole: the rows
+    # are built for the day as before and only the rendering paginates.
+    pg = paginate_list(rows)
+    return render_template(
+        "finance/cod_reconciliation.html", rows=pg.items, pagination=pg, target_date=target_date
+    )
 
 
 @finance_bp.route("/invoices/aging", methods=["GET"])
@@ -958,7 +1049,7 @@ def invoice_aging():
         Shipment.origin_branch_id,
         Shipment.destination_branch_id,
     )
-    open_invs = q.options(*_invoice_load_options()).order_by(Invoice.due_at.asc()).all()
+    open_invs = q.options(*_invoice_load_options()).order_by(Invoice.due_at.asc(), Invoice.id.asc()).all()
     buckets = {"0_7": [], "8_30": [], "30_plus": [], "current": []}
     totals = {"0_7": 0, "8_30": 0, "30_plus": 0, "current": 0}
     for inv in open_invs:
@@ -978,4 +1069,18 @@ def invoice_aging():
         else:
             buckets["30_plus"].append((inv, days_over))
             totals["30_plus"] += due
-    return render_template("finance/invoice_aging.html", buckets=buckets, totals=totals)
+    # Buckets are derived (balance due > 0, days overdue), so the full
+    # set is built as before: KPI totals and counts stay whole, and each
+    # of the four simultaneous bucket tables paginates on its own param.
+    counts = {key: len(items) for key, items in buckets.items()}
+    paginations = {
+        key: paginate_list(items, param=f"aging_{key}_page")
+        for key, items in buckets.items()
+    }
+    return render_template(
+        "finance/invoice_aging.html",
+        buckets={key: pg.items for key, pg in paginations.items()},
+        paginations=paginations,
+        counts=counts,
+        totals=totals,
+    )

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}COD Deposits Queue{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="pg-head">
   <div>
     <h1>COD Deposits (Driver &rarr; Finance)</h1>
@@ -66,4 +67,5 @@
     </table>
   </div>
 </section>
+{{ render_pagination(pagination, noun="deposits") }}
 {% endblock %}

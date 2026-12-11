@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Refunds &amp; Approvals{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="pg-head">
   <div>
     <h1>Refund Requests &amp; Approvals</h1>
@@ -113,4 +114,5 @@
     </div>
   </div>
 </div>
+{{ render_pagination(pagination, noun="refunds") }}
 {% endblock %}

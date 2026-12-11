@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Cash on Delivery (COD) Reconciliation{% endblock %}
 {% block content %}
+{% from "macros/pagination.html" import render_pagination %}
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
         <h2 class="h3 mb-0">Cash on Delivery Reconciliation</h2>
@@ -16,11 +17,11 @@
 
 <div class="row g-3 mb-4">
     <div class="col-md-4"><div class="card card-stat p-3"><div class="small text-muted">With drivers (not yet submitted)</div>
-        <div class="h5 mb-0 text-warning">{{ paisa_to_pkr(collections|selectattr('collection_status', 'equalto', 'COLLECTED')|sum(attribute='amount_paisa')) }}</div></div></div>
+        <div class="h5 mb-0 text-warning">{{ paisa_to_pkr(cod_totals.COLLECTED) }}</div></div></div>
     <div class="col-md-4"><div class="card card-stat p-3"><div class="small text-muted">Received from drivers (to remit)</div>
-        <div class="h5 mb-0 text-info">{{ paisa_to_pkr(collections|selectattr('collection_status', 'equalto', 'HANDED_OVER')|sum(attribute='amount_paisa')) }}</div></div></div>
+        <div class="h5 mb-0 text-info">{{ paisa_to_pkr(cod_totals.HANDED_OVER) }}</div></div></div>
     <div class="col-md-4"><div class="card card-stat p-3"><div class="small text-muted">Remitted to merchants</div>
-        <div class="h5 mb-0 text-success">{{ paisa_to_pkr(collections|selectattr('collection_status', 'equalto', 'REMITTED')|sum(attribute='amount_paisa')) }}</div></div></div>
+        <div class="h5 mb-0 text-success">{{ paisa_to_pkr(cod_totals.REMITTED) }}</div></div></div>
 </div>
 
 <div class="card shadow-sm border-0">
@@ -109,4 +110,5 @@
         </div>
     </div>
 </div>
+{{ render_pagination(pagination, noun="COD collections") }}
 {% endblock %}

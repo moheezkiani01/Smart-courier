@@ -13,6 +13,7 @@ from app.models.support import AuditLog
 from app.forms.admin_forms import BranchForm, HubForm, EmployeeForm, EditUserForm, ServiceZoneForm
 from app.services.audit_service import log_audit
 from app.utils.helpers import generate_customer_code
+from app.utils.pagination import paginate, paginate_list
 
 @admin_bp.route("/branches", methods=["GET"])
 @login_required
@@ -126,17 +127,18 @@ def users():
     ids = my_branch_ids()
     if ids is not None:
         if ids:
-            users_list = (
+            # Employee.user_id is unique, so the join cannot duplicate a user
+            # and the pagination COUNT is a true user count.
+            pg = paginate(
                 User.query.join(Employee, Employee.user_id == User.id)
                 .filter(Employee.primary_branch_id.in_(ids), User.is_deleted == False)
                 .order_by(User.id.asc())
-                .all()
             )
         else:
-            users_list = [current_user]
+            pg = paginate_list([current_user])
     else:
-        users_list = User.query.order_by(User.id.asc()).all()
-    return render_template("admin/users.html", users=users_list)
+        pg = paginate(User.query.order_by(User.id.asc()))
+    return render_template("admin/users.html", users=pg.items, pagination=pg)
 
 @admin_bp.route("/users/new", methods=["GET", "POST"])
 @login_required
@@ -428,7 +430,9 @@ def new_zone():
 def audit_logs():
     q = request.args.get("q", "").strip()
     category = request.args.get("category", "all").strip().lower()
-    query = AuditLog.query.order_by(AuditLog.occurred_at.desc())
+    # id tiebreak: many rows share a timestamp; without it pages could
+    # repeat or skip rows between requests.
+    query = AuditLog.query.order_by(AuditLog.occurred_at.desc(), AuditLog.id.desc())
     if category == "staff":
         query = query.filter(
             AuditLog.action.in_(
@@ -437,8 +441,10 @@ def audit_logs():
         )
     if q:
         query = query.filter((AuditLog.action.contains(q)) | (AuditLog.entity_type.contains(q)))
-    logs = query.limit(100).all()
-    return render_template("admin/audit_logs.html", logs=logs, q=q, category=category)
+    # Was limit(100): older entries were simply unreachable. Pagination
+    # keeps the page bounded while making the whole trail reachable.
+    pg = paginate(query)
+    return render_template("admin/audit_logs.html", logs=pg.items, pagination=pg, q=q, category=category)
 
 
 @admin_bp.route("/branch-comparison", methods=["GET"])
@@ -513,9 +519,9 @@ def late_parcels():
         ),
         Shipment.origin_branch_id,
         Shipment.destination_branch_id,
-    ).order_by(Shipment.promised_delivery_date.asc())
-    shipments = q.all()
-    return render_template("admin/late_parcels.html", shipments=shipments, today=today)
+    ).order_by(Shipment.promised_delivery_date.asc(), Shipment.id.asc())
+    pg = paginate(q)
+    return render_template("admin/late_parcels.html", shipments=pg.items, pagination=pg, today=today)
 
 
 @admin_bp.route("/branch-summary", methods=["GET"])
@@ -598,7 +604,7 @@ def staff_workload():
     employees = scope_by_branch(
         Employee.query.filter_by(is_deleted=False),
         Employee.primary_branch_id,
-    ).all()
+    ).order_by(Employee.id.asc()).all()
     rows = []
     for emp in employees:
         if not emp.user or emp.user.is_deleted:
@@ -636,7 +642,10 @@ def staff_workload():
                 "pending_handovers": pending_handovers,
             }
         )
-    return render_template("admin/staff_workload.html", rows=rows)
+    # Rows are derived (deleted users skipped, counts per employee), so
+    # paginate the built list; the total is the real row count.
+    pg = paginate_list(rows)
+    return render_template("admin/staff_workload.html", rows=pg.items, pagination=pg)
 
 @admin_bp.route("/viva-sync", methods=["POST"])
 @login_required
